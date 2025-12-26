@@ -1,0 +1,13 @@
+PropertiesModal {
+    align: center middle;
+}
+PropertiesModal > HorizontalGroup {
+    border: solid white;
+    max-width: 60%;
+}
+.column {
+    margin: 0 1;
+}
+.field {
+    margin: 1 0;
+}
