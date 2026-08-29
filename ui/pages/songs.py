@@ -1,44 +1,46 @@
 from datetime import datetime
+from just_playback.playback import MiniaudioError
+from logging import getLogger
 
-from textual import on
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.style import Style
-from textual.containers import Horizontal, HorizontalGroup, Vertical
-from textual.widgets import Input, DataTable, Label, ProgressBar, Log
+from textual.containers import Horizontal, HorizontalGroup, Vertical, VerticalScroll
+from textual.widgets import Input, DataTable, Label, ProgressBar, Static, ContentSwitcher
 from textual.coordinate import Coordinate
 from textual.fuzzy import Matcher
+from textual.reactive import reactive
+from textual.content import Content
 
-from ui.modals import PropertiesModal
+from ui.modals import PropertiesModal, ContextMenu
 
 from core.models import Song
 from core.helpers import format_time
+from core.online.lrc import LRC, LRCLyric
 
-SONGS_HEADERS = [
-    ("Title", "Artist", "Album", "Year", "Plays", "Duration")
-]
+logger = getLogger(__name__)
 
 class SongsPage(Vertical):
+    BINDINGS = [
+        Binding("l", "lyrics", "Lyrics"),
+    ]
+
     def compose(self) -> ComposeResult:
         yield SongsSearch(id="songs_search")
-        yield SongsView()
+        with ContentSwitcher(initial="songs_view", id="random_switcher"):
+            yield SongsView(id="songs_view")
+            yield LyricsView(id="lyrics_view")
     @on(Input.Changed, "#songs_search")
     def filter_songs(self, event: Input.Changed):
-        results = []
-        search_query = event.value
-        songs_view = self.app.query_one(SongsView)
-
-        if not search_query:
-            songs_view.update_view(songs_view.songs)
-            return
-
-        matcher = Matcher(search_query, match_style=Style(bold=True, underline=True))
-        for song in songs_view.songs:
-            search_score = matcher.match(f"{song.title} {song.artist} {song.album}")
-            if search_score > 0:
-                results.append((search_score, song))
-        results.sort(key=lambda x: x[0], reverse=True)
-        songs_view.update_view([item[1] for item in results], matcher)
+        self.query_one("#songs_view", SongsView).search_query = event.value
+    def action_lyrics(self):
+        switcher = self.query_one(ContentSwitcher)
+        if switcher.current == "songs_view":
+            switcher.current = "lyrics_view"
+        else:
+            switcher.current = "songs_view"
+            self.focus()
 
 class SongsSearch(Input):
     def __init__(self, **kwargs):
@@ -46,31 +48,83 @@ class SongsSearch(Input):
         self.placeholder = "Search for a song here..."
 
 class SongsView(DataTable):
-    songs: list[Song] = []
-
+    HEADERS = (
+        ("Title", 40), ("Artist", 25), ("Album", 25), ("Year", 4), ("Plays", 5), ("Duration", 8)
+    )
     BINDINGS = [
         Binding("1", "rewind", "Rewind"),
         Binding("2", "fast_forward", "Fast forward"),
-        Binding("p", "properties", "Properties"),
-        Binding("l", "lyrics", "Lyrics")
+        Binding("q", "queue", "Queue"),
+        Binding("m", "menu", "Menu"),
     ]
     
+    songs: reactive[list[Song]] = reactive([])
+    search_query: reactive[str] = reactive("")
+    
     def on_mount(self) -> None:
-        self.add_columns(*SONGS_HEADERS[0])
+        for name, width in self.HEADERS:
+            self.add_column(name, width=width)
         self.cursor_type = "row"
         self.fixed_columns = 1
         self.songs = self.app.db.get_all_songs()
-        self.update_view(self.songs)
-    def update_view(self, songs: list[Song], matcher: Matcher | None = None):
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        song = self.app.db.get_song(event.row_key.value)
+        self.update_cell_at(Coordinate(event.cursor_row, 4), song.plays + 1)
+        self.screen.query_one(PlaybackInfo).update_info(song)
+        self.update_lyrics(song)
+        self.app.rp.update(song)
+        try:
+            self.app.ap.play(song.filepath)
+        except MiniaudioError:
+            self.notify("This track could not be played.", title="Audio playback", severity="error")
+        self.screen.ui_timer.resume()
+    def action_rewind(self):
+        self.screen.ui_timer.pause()
+        self.app.ap.seek(-self.app.cf.playback_interval)
+        self.screen.ui_timer.resume()
+    def action_fast_forward(self):
+        self.screen.ui_timer.pause()
+        self.app.ap.seek(self.app.cf.playback_interval)
+        self.screen.ui_timer.resume()
+    def action_menu(self):
+        self.app.push_screen(
+            ContextMenu(
+                self.cursor_row - int(self.scroll_y), 
+                self.coordinate_to_cell_key(Coordinate(self.cursor_row, 0)).row_key.value
+            )
+        )
+    def watch_songs(self):
+        self.update_view()
+    def watch_search_query(self):
+        self.update_view()
+    def update_view(self):
+        matcher = None
+        results = []
+        display_songs = self.songs
+        
+        if self.search_query:
+            matcher = Matcher(self.search_query, match_style=Style(bold=True, underline=True))
+            for song in self.songs:
+                title_score = matcher.match(song.title) + (self.search_query in song.title) * 100.0
+                artist_score = matcher.match(song.artist) + (self.search_query in song.artist) * 100.0
+                album_score = matcher.match(song.album) + (self.search_query in song.album) * 100.0
+                search_score = title_score * 4 + artist_score * 2 + album_score
+                self.log(f"{song.title} = {search_score} ({title_score}, {artist_score}, {album_score})")
+                if search_score > 0:
+                    results.append((search_score, song))
+            results.sort(key=lambda x: x[0], reverse=True)
+            display_songs = [item[1] for item in results]
+        
         self.clear()
-        for song in songs:
-            title = song.title
-            artist = song.artist
-            album = song.album
+        for song in display_songs:
             if matcher:
-                title = matcher.highlight(title)
-                artist = matcher.highlight(artist)
-                album = matcher.highlight(album)
+                title = matcher.highlight(song.title)
+                artist = matcher.highlight(song.artist)
+                album = matcher.highlight(song.album)
+            else:
+                title = Content.from_text(song.title)
+                artist = Content.from_text(song.artist)
+                album = Content.from_text(song.album)
             self.add_row(
                 title,
                 artist,
@@ -80,36 +134,70 @@ class SongsView(DataTable):
                 format_time(song.duration),
                 key=str(song.id)
             )
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        song = self.app.db.get_song(event.row_key.value)
-        self.update_cell_at(Coordinate(event.cursor_row, 4), song.plays + 1)
-        self.app.query_one(PlaybackInfo).update_info(song)
-        #self.app.rp.update(song)
-        self.app.ap.play(song.filepath)
-        self.app._ui_timer.resume()        
-    def action_rewind(self):
-        self.app._ui_timer.pause()
-        self.app.ap.seek(-self.app.cf.playback_interval)
-        self.app._ui_timer.resume()
-    def action_fast_forward(self):
-        self.app._ui_timer.pause()
-        self.app.ap.seek(self.app.cf.playback_interval)
-        self.app._ui_timer.resume()
-    def action_properties(self) -> None:
-        song = self.app.db.get_song(self.coordinate_to_cell_key(Coordinate(self.cursor_row, 0)).row_key.value)
-        self.app.push_screen(PropertiesModal(song))
+    @work(exclusive=True, thread=True)
+    def update_lyrics(self, song: Song):
+        parsed_lyrics = []
+        try:
+            raw_lyrics = LRC.get_lyrics(song.title, song.artist, song.album, song.duration)
+            parsed_lyrics = LRC.parse_lyrics(raw_lyrics)
+        except Exception as e:
+            logger.debug(e)
+        self.app.call_from_thread(self.screen.query_one(LyricsView).update_lyrics, parsed_lyrics)
+        
+class LyricsView(VerticalScroll):
+    current_index: reactive[int] = reactive(-1)
+    lyrics: list[LRCLyric] = []
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+    def compose(self) -> ComposeResult:
+        if len(self.lyrics) == 0:
+            yield Label("No lyrics found.")
+        else:
+            for line in self.lyrics:
+                yield Label(line.lyric, classes="lyrics_label upcoming")
+    def update_time(self, current_time: float):
+        active_index = -1
+        for line in self.lyrics:
+            if current_time < line.time:
+                break
+            active_index = line.index
+        if self.current_index != active_index:
+            self.current_index = active_index
+    async def update_lyrics(self, lyrics: list[LRCLyric]):
+        self.lyrics = lyrics
+        self.current_index = -1
+        
+        await self.recompose()
+    def watch_current_index(self, old_index: int, new_index: int):
+        if new_index == -1:
+            return
+        lines = self.query(Label)
+        # handling rewind
+        if old_index > new_index:
+            for i in range(new_index, old_index + 1):
+                lines[i].remove_class("past", "present")
+                lines[i].add_class("future")
+        if new_index > 0:
+            lines[new_index - 1].remove_class("future", "present")
+            lines[new_index - 1].add_class("past")
+        lines[new_index].remove_class("past", "future")
+        lines[new_index].add_class("present")
 
 class PlaybackInfo(Vertical):
+    _song: Song
+
     def compose(self) -> ComposeResult:
         # row 1: song progress bar (replacing border from last PlaybackInfo)
         yield ProgressBar(total=100, show_bar=True, show_percentage=False, show_eta=False, id="song_progress")
         # row 2: song playback / controls
         with Horizontal():
             # column 1: playback information
-            with Horizontal(id="playback_info"):
-                yield Label("--:--:--", id="song_playtime")
-                yield Label(" / ")
-                yield Label("--:--:--", id="song_length")
+            with Vertical(id="playback_info"):
+                with Horizontal():
+                    yield Label("--:--:--", id="song_playtime")
+                    yield Label(" / ")
+                    yield Label("--:--:--", id="song_length")
             # column 2: song information
             with Vertical(id="song_info"):
                 yield Label("----", id="song_name")
@@ -122,7 +210,7 @@ class PlaybackInfo(Vertical):
             # column 3: playback controls
             with Vertical(id="playback_controls"):
                 with Horizontal():
-                    yield Label(id="volume")
+                    yield Label(id="volume_display")
                 with Horizontal():
                     yield Label("Loop: off", id="loop")
                     yield Label(" | ")
@@ -130,9 +218,14 @@ class PlaybackInfo(Vertical):
     def update_progress(self, progress: float) -> None:
         self.query_one("#song_progress", ProgressBar).update(progress=progress)
         self.query_one("#song_playtime", Label).update(format_time(progress))
+        self.app.rp.update(self._song, progress)
     def finish_progress(self, total: float) -> None:
         self.update_progress(total)
+        self.app.rp.update(self._song, total)
+        self.app.db.update_song(self._song, "completions", self._song.completions + 1)
+    @work(exclusive=True, thread=True)
     def update_info(self, song: Song) -> None:
+        self._song = song
         self.query_one("#song_name", Label).update(song.title)
         self.query_one("#song_playtime", Label).update(format_time(h=(song.duration >= 3600.0)))
         self.query_one("#song_length", Label).update(format_time(song.duration))
@@ -140,8 +233,9 @@ class PlaybackInfo(Vertical):
         self.query_one("#song_album", Label).update(song.album if song.album else "----")
         self.query_one("#song_year", Label).update(str(song.year) if song.year else "----")
         self.query_one("#song_progress", ProgressBar).update(progress=0.0, total=song.duration)
-        self.app.db.update_song(song, {"plays": song.plays + 1})
+        self.app.db.update_song(song, "plays", song.plays + 1)
     def update_controls(self, volume: int, loop: bool, shuffle: bool) -> None:
-        self.query_one("#volume", Label).update(content=f"{volume}%")
+        self.query_one("#volume_display", Label).update(content=f"{volume}%")
         self.query_one("#loop", Label).update(content=f"Loop: {"on" if loop else "off"}")
         self.query_one("#shuffle", Label).update(content=f"Shuffle: {"on" if shuffle else "off"}")
+    

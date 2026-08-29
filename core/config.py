@@ -15,6 +15,13 @@ class Configuration:
             dump(self._data, f)
     # startup settings
     @property
+    def first_start(self) -> bool:
+        return self._data["startup"]["first_start"]
+    @first_start.setter
+    def first_start(self, status: bool):
+        self._data["startup"]["first_start"] = status
+        self.save()
+    @property
     def remember(self) -> bool:
         return self._data["startup"]["remember"]
     @remember.setter
@@ -107,6 +114,27 @@ class Configuration:
     @last_fm.setter
     def last_fm(self, enabled: bool):
         self._data["online"]["last_fm"] = enabled
+        self.save()
+    @property
+    def logging_level(self):
+        return self._data["debug"]["logging_level"]
+    @logging_level.setter
+    def logging_level(self, logging_level: int):
+        self._data["debug"]["logging_level"] = logging_level
+        self.save()
+    @property
+    def color_scheme(self):
+        return self._data["appearance"]["color_scheme"]
+    @color_scheme.setter
+    def color_scheme(self, color_scheme: int):
+        self._data["appearance"]["color_scheme"] = color_scheme
+        self.save()
+    @property
+    def theme(self):
+        return self._data["appearance"]["theme"]
+    @theme.setter
+    def theme(self, theme: int):
+        self._data["appearance"]["theme"] = theme
         self.save()
     # build information
     @property

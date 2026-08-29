@@ -1,23 +1,40 @@
 from dataclasses import dataclass, field, fields, asdict
 from os.path import join, splitext
 from typing import Optional, List, Dict, Any
+from logging import getLogger
 from mutagen.mp3 import MP3, HeaderNotFoundError
 from mutagen.flac import FLAC, FLACNoHeaderError
 from mutagen.id3._util import ID3NoHeaderError
-from core.helpers import process_frame
+
+from core.helpers import process_frame, process_frame_2
+
+logger = getLogger(__name__)
 
 @dataclass
 class Artist:
     name: str
     description: Optional[str] = None
+
     id: Optional[int] = None
 
 @dataclass
 class Album:
     name: str
+    artist: str
+    
     year: Optional[int] = None
+    tracks: Optional[int] = None # compute during queries
+    duration: Optional[int] = None # compute during queries
     id: Optional[int] = None
     artist_id: Optional[int] = None
+
+    def __str__(self) -> str:
+        output = [f"-----{self.__class__.__name__}-----"]
+        for field_info in fields(self):
+            output.append(f"{field_info.name:<14}: {getattr(self, field_info.name)}")
+        return "\n".join(output)
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
 
 @dataclass
 class Song:
@@ -29,6 +46,7 @@ class Song:
     track_number: int # 0: not in any album, >= 1: in an album
     #genre: Optional[str] -> ID3 / TCON
     plays: int
+    completions: int
     duration: float
     filepath: str 
 
@@ -62,35 +80,35 @@ class Song:
                     f = MP3(path)
                     song_info = f.info
                     duration = song_info.length
-                    #print(f"MPEG format: MPEG-{song_info.version} Layer {song_info.layer}")
-                    #print(f"channels: {song_info.channels}")
-                    #print(f"bitrate: {song_info.bitrate} bps")
-                    #print(f"sample rate: {song_info.sample_rate} Hz")
-                    #print(f"encoder: {song_info.encoder_info}")
-
                     metadata = f.tags
-                    title = process_frame(metadata.get("TIT2", file))
-                    artist = process_frame(metadata.get("TPE1", ""))
-                    album = process_frame(metadata.get("TALB", ""))
-                    album_artist = process_frame(metadata.get("TPE2", ""))
-                    track_number = process_frame(metadata.get("TRCK", 0))
-                    year = process_frame(metadata.get("TDRC", None))
+                    if metadata:
+                        title = process_frame(metadata.get("TIT2", file))
+                        artist = process_frame(metadata.get("TPE1", ""))
+                        album = process_frame(metadata.get("TALB", ""))
+                        album_artist = process_frame(metadata.get("TPE2", ""))
+                        track_number = process_frame(metadata.get("TRCK", 0))
+                        year = process_frame(metadata.get("TDRC", None))
                 except ID3NoHeaderError:
-                    print("file has no ID3 metadata")
+                    logger.info("file has no ID3 metadata")
                 except HeaderNotFoundError:
-                    print("file has no MPEG metadata")
+                    logger.info("file has no MPEG metadata")
             case ".flac":
                 try:
                     f = FLAC(path)
                     song_info = f.info
-                    duration = song_info.length
-                    #print(f"channels: {song_info.channels}")
-                    #print(f"bitrate: {song_info.bitrate} bps")
-                    #print(f"sample rate: {song_info.sample_rate} Hz")
-
+                    duration = song_info.length         
                     metadata = f.tags
+                    if metadata:
+                        title = process_frame_2(metadata.get("TITLE", file))
+                        artist = process_frame_2(metadata.get("ARTIST", ""))
+                        album = process_frame_2(metadata.get("ALBUM", ""))
+                        album_artist = process_frame_2(metadata.get("ALBUMARTIST", ""))
+                        track_number = process_frame_2(metadata.get("TRACKNUMBER", 0))
+                        year_val = process_frame_2(metadata.get("DATE", None))
+                        if year_val:
+                            year = int(year_val)
                 except FLACNoHeaderError:
-                    print("file has no FLAC metadata")
+                    logger.info("file has no FLAC metadata")
             case _:
                 print("unsupported file")
         return Song(
@@ -100,6 +118,7 @@ class Song:
             album_artist=album_artist, 
             track_number=track_number, 
             plays=0,
+            completions=0,
             duration=duration, 
             filepath=path,
             year=year
@@ -108,8 +127,22 @@ class Song:
 @dataclass
 class Playlist:
     name: str
-    created: str
+    description: str
+    created: float # unix timestamp of creation
+    
+    tracks: Optional[int] = None # compute during queries
+    duration: Optional[int] = None # compute during queries
+    
     id: Optional[int] = None
+
+    def __str__(self) -> str:
+        output = [f"-----{self.__class__.__name__}-----"]
+        for field_info in fields(self):
+            output.append(f"{field_info.name:<14}: {getattr(self, field_info.name)}")
+        return "\n".join(output)
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
 
 if __name__ == "__main__":
     print(Song.from_file("会えない.mp3", "E:\\python\\testlibrary"))
+    print(Song.from_file("Cipher_BGM.flac", "E:\\python\\testlibrary"))

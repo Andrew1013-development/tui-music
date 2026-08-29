@@ -1,0 +1,14 @@
+DirectoryTree {
+    width: 1fr;
+}
+FileDetails {
+    display: none;
+    width: 0%;
+}
+.details DirectoryTree {
+    width: 75%; 
+}
+.details FileDetails {
+    display: block;
+    width: 1fr;
+}

@@ -1,0 +1,15 @@
+AlbumsGrid {
+    layout: grid;
+    grid-size: 5;
+}
+AlbumsWidget {
+    margin: 1;
+}
+AlbumsWidget:focus {
+    margin: 0;
+    border: grey;
+}
+AlbumsDetails > DataTable {
+    scrollbar-visibility: hidden;
+    height: 1fr;
+}

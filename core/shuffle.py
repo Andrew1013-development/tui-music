@@ -7,4 +7,3 @@ class FisherYates:
 
 class InfinitePermutation:
     pass
-

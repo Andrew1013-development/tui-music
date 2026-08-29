@@ -1,0 +1,14 @@
+PlaylistsSidebar {
+    width: 1fr;
+}
+PlaylistsSidebar > Button {
+    width: 100%;
+    margin: 0 1;
+}
+PlaylistsDetails {
+    width: 4fr;
+}
+PlaylistsDetails > DataTable {
+    scrollbar-visibility: hidden;
+    height: 1fr;
+}

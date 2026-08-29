@@ -1,4 +1,0 @@
-SongsView {
-    scrollbar-visibility: hidden;
-    height: 1fr;
-}

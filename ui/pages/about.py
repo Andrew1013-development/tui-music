@@ -8,7 +8,7 @@ class AboutPage(VerticalScroll):
         with VerticalGroup():
             yield Static(id="version")
             yield Static("DISCLAIMER: ALPHA BUILD, NOT SUITABLE FOR PRODUCTION USE")
-            yield Static("(c) Copyright 2025 Andrew1013. All rights reserved.")
+            yield Static("(c) Copyright 2025 - 2026 Andrew1013. All rights reserved.")
         yield Static("Credits")
         with VerticalGroup():
             yield Static("Designed, Developed and Tested by Andrew1013")
@@ -29,8 +29,6 @@ class AboutPage(VerticalScroll):
             yield Static("Dopamine https://github.com/digimezzo/dopamine")
             yield Static("Aurras https://github.com/aurras-official/Aurras")
             yield Static("termusic https://github.com/tramhao/termusic")
-        with VerticalGroup():
-            yield Static("Roadmap")
-            yield Markdown(open("E:\\python\\tui-music\\roadmap.md","r").read())
+            yield Static("rmpc https://github.com/mierak/rmpc")
     def on_mount(self):
         self.query_one("#version", Static).content = self.app.cf.build_string

@@ -1,0 +1,17 @@
+PlaylistCreateModal {
+    align: center middle;
+}
+PlaylistCreateModal > Container {
+    max-width: 60%;
+    height: auto;
+}
+PlaylistEditModal {
+    align: center middle;
+}
+PlaylistSelectionModal {
+    align: center middle;
+}
+PlaylistSelectionModal > Container {
+    max-width: 60%;
+    height: auto;
+}

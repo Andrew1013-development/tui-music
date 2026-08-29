@@ -1,3 +1,9 @@
 QuitModal {
     align: center middle;
 }
+QuitModal > VerticalGroup {
+    width: auto;
+}
+#buttons {
+    width: auto;
+}

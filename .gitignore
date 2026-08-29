@@ -1,2 +1,4 @@
 *.db
 config.toml
+tuimusic.log
+__pycache__/

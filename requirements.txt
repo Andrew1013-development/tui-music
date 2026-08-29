@@ -1,0 +1,7 @@
+just_playback==0.1.8
+mutagen==1.48.1
+pypresence==4.6.2
+Requests==2.34.2
+textual==8.2.8
+textual-dev==1.8.0
+toml==0.10.2

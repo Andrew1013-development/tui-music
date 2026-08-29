@@ -1,6 +1,9 @@
 from just_playback import Playback
+import logging
+from math import log10
 
 __version__ = "v0.0.2"
+logger = logging.getLogger(__name__)
 
 class AudioPlayback:
     _playback: Playback

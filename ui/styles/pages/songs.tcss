@@ -1,0 +1,52 @@
+SongsSearch {
+    padding: 0;
+}
+#random_switcher {
+    height: 1fr;
+}
+SongsView {
+    scrollbar-visibility: hidden;
+}
+/* lyrics view */
+LyricsView {
+    height: 100%;
+    align: center middle;
+}
+Label.lyrics_label {
+    width: 100%;
+    text-align: center;
+}
+/* lyric time categorization */
+.future {
+    text-style: none;
+}
+.present {
+    text-style: bold;
+    padding: 1 0;
+}
+.past {
+    color: $text-disabled;
+}
+/* playback info bar */
+PlaybackInfo {
+    dock: bottom;
+    height: 4;
+}
+#song_progress {
+    width: 1fr;
+}
+#song_progress > Bar {
+    width: 1fr;
+}
+#playback_info {
+    width: 20;
+}
+#song_info {
+    width: 1fr;
+}
+#playback_controls {
+    width: 25;
+}
+#volume_display {
+    width: 4;
+}

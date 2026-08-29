@@ -1,0 +1,22 @@
+#page-switcher {
+    align-horizontal: center;
+    height: 1fr;
+    padding: 2;
+}
+#brand-bar {
+    grid-columns: 1fr 1fr;
+    height: 3;
+    padding: 1;
+}
+#brand-badge {
+    width: 50%;
+}
+#setup-progress {
+    width: 50%;
+    text-align: right;
+}
+StatsCard {
+    height: auto;
+    border: ascii white;
+    border-title-align: center;
+}

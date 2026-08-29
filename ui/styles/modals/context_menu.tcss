@@ -1,0 +1,9 @@
+ContextMenu {
+    background: 0%;
+}
+ContextMenu > Container {
+    height: auto;
+}
+ContextMenu > Container > OptionList {
+    margin: 0;
+}
