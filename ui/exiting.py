@@ -6,7 +6,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import LoadingIndicator, Static
 
-from core.messages import AppExit
+from core.textual.messages import AppExit
 
 class ExitingScreen(Screen):
     def compose(self) -> ComposeResult:

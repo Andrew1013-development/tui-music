@@ -1,0 +1,9 @@
+FileItem {
+    text-overflow: ellipsis;
+}
+#path-display {
+    padding: 1;
+}
+#path-bar Select {
+    width: 11;
+}

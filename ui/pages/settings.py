@@ -3,27 +3,60 @@ import logging
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll, VerticalGroup, HorizontalGroup
-from textual.widgets import Static, Switch, Input, Button, Select, Label, RadioSet, RadioButton
+from textual.widgets import Static, Switch, Input, Button, Select, Label, RadioSet, RadioButton, Rule
 from textual.validation import Integer
 
-from core.messages import DatabaseUpdate
+from core.textual.messages import DatabaseUpdate, AppReset
 from ui.components.theme import ThemePreview
 
 logger = logging.getLogger(__name__)
 
+THEMES = [
+    [
+        ("ANSI Dark", "ansi-dark"),
+        ("Atom One Dark", "atom-one-dark"),
+        ("Textual Dark", "textual-dark"),
+        ("Tokyo Night", "tokyo-night"),
+    ],
+    [
+        ("ANSI Light", "ansi-light"),
+        ("Atom One Light", "atom-one-light"),
+        ("Solarized Light", "solarized-light"),
+        ("Textual Light", "textual-light"),
+    ],
+    [
+        ("Cappuccin Frappe", "cappuccin-frappe"),
+        ("Cappuccin Latte", "cappuccin-latte"),
+        ("Cappuccin Macchiato", "cappuccin-macchiato"),
+        ("Cappuccin Mocha", "cappuccin-mocha"),
+        ("Dracula", "dracula"),
+        ("Flexoki", "flexoki"),
+        ("Gruvbox", "gruvbox"),
+        ("Monokai", "monokai"),
+        ("Nord", "nord"),
+        ("Rose Pine", "rose-pine"),
+        ("Rose Pine Dawn", "rose-pine-dawn"),
+        ("Rose Pine Moon", "rose-pine-moon"),
+        ("Solarized Dark", "solarized-dark"),
+    ],
+]
+
+class SettingsSection(VerticalGroup):
+    pass
+
 class SettingsPage(VerticalScroll):
     def compose(self) -> ComposeResult:
-        yield Static("Configuration")
         # startup settings
-        yield Static("Startup behaviour")
+        yield Static("Startup behaviour", classes="section-heading")
         with HorizontalGroup(classes="settings-inline"):
             yield Switch(animate=False, id="remember")
             yield Label("Remember playback state from previous session")
         with HorizontalGroup(classes="settings-inline"):
             yield Switch(animate=False, id="resume")
             yield Label("Automatically resume from previous session")
+        yield Rule()
         # library settings
-        yield Static("Library", classes="heading-2")
+        yield Static("Library", classes="section-heading")
         with VerticalGroup():
             yield Static("Library path (absolute directory)")
             yield Input(id="library_path")
@@ -34,7 +67,9 @@ class SettingsPage(VerticalScroll):
         with HorizontalGroup(classes="settings-inline"):
             yield Label("Update library")
             yield Select([("On startup", 0), ("On interval", 1), ("Manual", 2)], id="library_update")
-        yield Static("Playback", classes="heading-2")
+        yield Rule()
+        # playback settings
+        yield Static("Playback", classes="section-heading")
         with HorizontalGroup(classes="settings-inline"):
             yield Label("Shuffle algorithm")
             yield Select([("Balanced", 0), ("True Random", 1), ("Never repeat", 2)], id="shuffle_algorithm")
@@ -56,8 +91,9 @@ class SettingsPage(VerticalScroll):
                 valid_empty=False,
                 id="playback_interval"
             )
+        yield Rule()
         # online settings
-        yield Static("Online", classes="heading-2")
+        yield Static("Online", classes="section-heading")
         with HorizontalGroup(classes="settings-inline"):
             yield Switch(animate=False, id="rich_presence")
             yield Label("Enable Discord Rich Presence")
@@ -67,15 +103,17 @@ class SettingsPage(VerticalScroll):
         with HorizontalGroup(classes="settings-inline"):
             yield Switch(animate=False, id="last_fm")
             yield Label("Download artist information from last.fm")
-        yield Static("Debug")
+        yield Rule()
+        # debug settings
+        yield Static("Debug", classes="section-heading")
         with HorizontalGroup(classes="settings-inline"):
             yield Label("Logging level")
             yield Select([("INFO", logging.INFO), ("DEBUG", logging.DEBUG), ("WARNING", logging.WARNING), ("ERROR", logging.ERROR), ("CRITICAL", logging.CRITICAL)], id="logging_level")
         with HorizontalGroup():
             yield Button("Clear logs")
-        with HorizontalGroup():
-            yield Button("Reset", id="reset-button")
-        yield Static("Appearance")
+        yield Rule()
+        # appearance settings
+        yield Static("Appearance", classes="section-heading")
         with HorizontalGroup(classes="settings-inline"):
             yield Label("Color scheme")
             with RadioSet(id="color-scheme"):
@@ -84,36 +122,18 @@ class SettingsPage(VerticalScroll):
                 yield RadioButton("Custom color scheme")
         with HorizontalGroup(classes="settings-inline"):
             yield Label("Theme")
-            yield Select(
-                [
-                    # dark mode
-                    ("ANSI Dark", "ansi-dark"),
-                    ("Atom One Dark", "atom-one-dark"),
-                    ("Textual Dark", "textual-dark"),
-                    ("Tokyo Night", "tokyo-night"),
-                    # light mode
-                    ("ANSI Light", "ansi-light"),
-                    ("Atom One Light", "atom-one-light"),
-                    ("Solarized Light", "solarized-light"),
-                    ("Textual Light", "textual-light"),
-                    # custom
-                    ("Cappuccin Frappe", "cappuccin-frappe"),
-                    ("Cappuccin Latte", "cappuccin-latte"),
-                    ("Cappuccin Macchiato", "cappuccin-macchiato"),
-                    ("Cappuccin Mocha", "cappuccin-mocha"),
-                    ("Dracula", "dracula"),
-                    ("Flexoki", "flexoki"),
-                    ("Gruvbox", "gruvbox"),
-                    ("Monokai", "monokai"),
-                    ("Nord", "nord"),
-                    ("Rose Pine", "rose-pine"),
-                    ("Rose Pine Dawn", "rose-pine-dawn"),
-                    ("Rose Pine Moon", "rose-pine-moon"),
-                    ("Solarized Dark", "solarized-dark"),
-                ],
-                id="theme"
-            )
+            yield Select(THEMES[self.app.cf.color_scheme], id="theme")
         yield ThemePreview()
+        yield Rule()
+        # update settings
+        yield Static("Update", classes="section-heading")
+        yield Rule()
+        # advanced settings
+        yield Static("Advanced", classes="section-heading")
+        with HorizontalGroup():
+            yield Button("Reset", variant="error", id="reset-button")
+        with HorizontalGroup():
+            yield Button("Export configuration")
     def on_mount(self):
         self.query_one("#remember", Switch).value = self.app.cf.remember
         self.query_one("#resume", Switch).value = self.app.cf.resume
@@ -126,7 +146,7 @@ class SettingsPage(VerticalScroll):
         self.query_one("#lrc", Switch).value = self.app.cf.lrc
         self.query_one("#last_fm", Switch).value = self.app.cf.last_fm
         self.query_one("#logging_level", Select).value = self.app.cf.logging_level
-        self.query_one("#color-scheme", RadioSet)
+        #self.query_one("#color-scheme", RadioSet).pressed_index = self.app.cf.color_scheme
         self.query_one("#theme", Select).value = self.app.cf.theme
     def on_switch_changed(self, event: Switch.Changed):
         match (event.switch.id):
@@ -163,18 +183,27 @@ class SettingsPage(VerticalScroll):
         path = self.query_one("#library_path", Input).value
         self.notify(f"Importing library from {path}...", title="Library")
         self.app.cf.library_path = path
-        self.app.db.import_library(path, self._post_import_library)
+        self.run_worker(
+            self.app.db.import_library(
+                path,
+                finish_callback=self._post_import_library
+            ),
+            exclusive=True
+        )
     @on(Button.Pressed, "#update_button")
     def update_library(self):
         self.notify("Updating library...", title="Library")
-        self.app.db.update_library(self.app.cf.library_path, self._post_update_library)
+        self.app.db.update_library(
+            self.app.cf.library_path,
+            self._post_update_library
+        )
     @on(Button.Pressed, "#purge_button")
     def purge_library(self):
         self.notify("Purging library...", title="Library")
         self.app.db.purge_library(self._post_purge_library)
     @on(Button.Pressed, "#reset-button")
     async def reset(self):
-        self.app.cf.first_start = True
+        self.post_message(AppReset())
         await self.app.action_quit()
     def _post_import_library(self, import_cnt: int):
         self.notify(f"Imported {import_cnt} songs.", title="Library")

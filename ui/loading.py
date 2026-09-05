@@ -6,7 +6,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import LoadingIndicator, Static
 
-from core.messages import AppStart
+from core.textual.messages import AppStart
 
 class LoadingScreen(Screen):
     def compose(self) -> ComposeResult:

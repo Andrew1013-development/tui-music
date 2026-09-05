@@ -8,7 +8,7 @@ from textual.screen import Screen
 
 from ui.main import MainScreen
 from ui.loading import LoadingScreen
-from ui.welcome import WelcomeScreen
+from ui.first_setup import FirstSetupScreen
 from ui.exiting import ExitingScreen
 
 from core.database import Database
@@ -16,7 +16,7 @@ from core.audio import AudioPlayback
 from core.config import Configuration
 from core.online.presence import RichPresence
 from core.misc import suy
-from core.messages import AppMessage
+from core.textual.messages import AppMessage
 from core.orchestrator import MessageOrchestrator
 
 logging.basicConfig(
@@ -54,12 +54,13 @@ class TUIMusic(App[None]):
         "./ui/styles/modals/context_menu.tcss",
         # components
         "./ui/styles/components/theme.tcss",
+        "./ui/styles/components/file.tcss",
     ]
     SCREENS = {
         "main": MainScreen,
         "loading": LoadingScreen,
         "exiting": ExitingScreen,
-        "welcome": WelcomeScreen,
+        "first-setup": FirstSetupScreen,
     }
 
     def __init__(self):

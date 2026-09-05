@@ -1,7 +1,7 @@
 import logging
 from textual.app import App
 
-from core.messages import AppMessage, AppStart, AppExit, AppRestart, DatabaseUpdate
+from core.textual.messages import *
 
 __version__ = "v0.0.1"
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class MessageOrchestrator:
         if isinstance(message, AppStart):
             self.app.pop_screen()
             if self.app.cf.first_start:
-                self.app.push_screen("welcome")
+                self.app.push_screen("first-setup")
             else:
                 self.app.push_screen("main")
         if isinstance(message, AppExit):
@@ -39,3 +39,6 @@ class MessageOrchestrator:
             await self.app.action_quit()
         if isinstance(message, AppRestart):
             pass
+        if isinstance(message, AppReset):
+            self.app.cf.reset_config()
+            self.app.db.purge_library()

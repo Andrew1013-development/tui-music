@@ -4,3 +4,6 @@
 }
 .settings-inline > Switch { padding: 0 1; }
 Rule { margin: 0; }
+.section-heading {
+    margin: 1 2;
+}

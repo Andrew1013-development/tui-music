@@ -159,7 +159,8 @@ class ContextMenu(Screen):
 
     OFFSET_TOP = 8 # accounting for app bar + tab bar + other elements above
     BINDINGS = [
-        Binding("escape", "dismiss")
+        Binding("escape", "dismiss"),
+        Binding("m", "dismiss"),
     ]
 
     def __init__(self, y: int, song_id: int):

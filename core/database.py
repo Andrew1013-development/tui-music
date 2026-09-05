@@ -4,6 +4,7 @@ from typing import Optional, Callable
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
 import logging
+import asyncio
 
 from core.models import Song, Album, Artist, Playlist
 
@@ -16,7 +17,7 @@ class Database:
     schema_path: str
 
     SONG_ATTRIBUTES = ["id", "title", "artist", "album_id", "track_number", "year", "plays", "duration", "filepath"]
-    SONG_EXTENSIONS = ["mp3", "flac"]
+    SONG_EXTENSIONS = ["mp3", "flac", "aac", "wav"]
     PLAYLIST_ATTRIBUTES = ["id", "name", "description"]
 
     def __init__(self, db_path: str = "database.db", schema_path: str = "schema.sql") -> None:
@@ -24,15 +25,48 @@ class Database:
         self.schema_path = schema_path
         self._init_tables()
     # library operations
-    def import_library(self, library_path: str, finish_callback: Callable[[int], None]) -> None:
+    async def scan_library(self, library_path: str) -> int:
+        scan_cnt = 0
+
+        for (_, _, files) in walk(library_path):
+            for file in files:
+                if file.split(".")[1].lower() in self.SONG_EXTENSIONS:
+                    scan_cnt += 1
+            await asyncio.sleep(0)
+        return scan_cnt
+    async def import_library(
+        self,
+        library_path: str,
+        path_callback: Callable[[str], None] | None = None,
+        progress_callback: Callable[[int], None] | None = None,
+        finish_callback: Callable[[int], None] | None = None, 
+    ) -> None:
+        """
+        Import all supported audio files from the library directory into the database
+    
+        :param library_path: library directory
+        :type library_path: str
+        :param path_callback: callback to run when the imported file's path updates
+        :type path_callback: Callable[[str], None]
+        :param progress_callback: callback to run when import count updates
+        :type progress_callback: Callable[[int], None]
+        :param finish_callback: callback to run after the import is finished
+        :type finish_callback: Callable[[int], None]
+        """
         import_cnt = 0
 
         for (root, _, files) in walk(library_path): # ignore directories
-            import_cnt += len(files)
             for file in files:
-                if file.split(".")[1] in self.SONG_EXTENSIONS:
+                if file.split(".")[1].lower() in self.SONG_EXTENSIONS:
+                    if path_callback:
+                        path_callback(join(root, file))
                     self.add_song(Song.from_file(file, root))
-        finish_callback(import_cnt)
+                    import_cnt += 1
+                    if progress_callback:
+                        progress_callback(import_cnt)
+                    await asyncio.sleep(0)
+        if finish_callback:
+            finish_callback(import_cnt)
     def update_library(self, library_path: str, finish_callback: Callable[[int, int, int], None]) -> None:
         update_cnt = 0 
         disk_files = set()

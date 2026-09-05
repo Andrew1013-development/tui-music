@@ -90,12 +90,16 @@ class AlbumsWidget(Widget):
         bg_color = hash_string_to_color(self.album_name)
         self.query_one("#album_art", Static).content = bg_color
         self.query_one("#album_art", Static).styles.background = bg_color
+    def on_click(self):
+        self.action_select()
     def action_select(self):
-        albums_switcher = self.app.query_one("#albums_switcher", ContentSwitcher)
-        self.screen.query_one("#albums_details", AlbumsDetails).update_album(self.app.db.get_album(self.album_id))
+        albums_switcher = self.screen.query_one("#albums_switcher", ContentSwitcher)
+        albums_details = self.screen.query_one("#albums_details", AlbumsDetails)
+
+        albums_details.update_album(self.app.db.get_album(self.album_id))
         albums_switcher.current = "albums_details"  
-        if albums_switcher.visible_content:
-            albums_switcher.visible_content.focus()
+
+        albums_details.focus()
 
 class AlbumsDetails(Vertical):
     can_focus = True
@@ -137,7 +141,7 @@ class AlbumsDetails(Vertical):
             self.notify("This track could not be played.", title="Audio playback", severity="error")
         self.screen.ui_timer.resume()
     def action_return(self):
-        albums_switcher = self.app.query_one("#albums_switcher", ContentSwitcher)
+        albums_switcher = self.screen.query_one("#albums_switcher", ContentSwitcher)
         albums_switcher.current = "albums_grid"
         if albums_switcher.visible_content:
             albums_switcher.visible_content.focus()

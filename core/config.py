@@ -1,18 +1,44 @@
+import logging
 from toml import load, dump
 from enum import Enum
+from pathlib import Path
 
 __version__ = "v0.0.3"
+logger = logging.getLogger(__name__)
 
 class Configuration:
     config_path: str
     _data: dict
 
     def __init__(self, config_path: str = "config.toml"):
+        logger.info("Initializing configuration manager...")
         self.config_path = config_path
+        logger.info(f"Loading configuration from {config_path}...")
         self._data = load(config_path)
+        logger.info("Configuration loaded successfully")
     def save(self):
         with open(self.config_path, "w") as f:
             dump(self._data, f)
+    def reset_config(self):
+        self.first_start = True
+        self.restore_to_original()
+    def restore_to_original(self):
+        self.remember = True
+        self.resume = True
+        self.library_path = str(Path.home() / "Music") # default home path -> Music folder
+        self.library_update = 0
+        self.volume = 100
+        self.volume_interval = 5
+        self.playback_interval = 10
+        self.loop = False
+        self.shuffle = False
+        self.shuffle_algorithm = 0
+        self.rich_presence = False
+        self.lrc = False
+        self.last_fm = False
+        self.logging_level = 20
+        self.color_scheme = 0
+        self.theme = "textual-dark"
     # startup settings
     @property
     def first_start(self) -> bool:
@@ -133,7 +159,7 @@ class Configuration:
     def theme(self):
         return self._data["appearance"]["theme"]
     @theme.setter
-    def theme(self, theme: int):
+    def theme(self, theme: str):
         self._data["appearance"]["theme"] = theme
         self.save()
     # build information
@@ -144,7 +170,3 @@ class Configuration:
     def build_string(self) -> str:
         build_tuple = self.build_tuple
         return f"Version {build_tuple[0]} (Revision {build_tuple[1]}, Build {build_tuple[2]}-{build_tuple[3]})"
-
-# main method for testing conveinence
-if __name__ == "__main__":
-    pass
