@@ -6,3 +6,5 @@ toml==0.10.2
 pypresence==4.6.2
 pylast==7.1.0
 yt-dlp==2026.8.19
+requests==2.34.2
+watchfiles==1.3.0

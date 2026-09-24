@@ -1,6 +1,11 @@
 # TUIMusic
 A music player, now in your terminal.
 
+## Table of Contents
+1. [Features](#features)
+2. [Installation](#installation)
+3. [How to contribute](#how-to-contribute)
+
 ## Features
 
 ## Installation
@@ -12,7 +17,6 @@ A music player, now in your terminal.
 For more information on how to contribute, please kindly read the [CONTRIBUTING.md](./docs/CONTRIBUTING.md) file at the root of the repository.
 
 ## Versioning scheme
-
 Short form: v[major].[minor].[patch]-[revision]-[build_number][version_flag]
 Example: v0.0.1-10-271-A
 

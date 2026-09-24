@@ -3,9 +3,10 @@
 Revision 10 (work-in-progress):
 - [-] Online integrations
     - [-] Discord Rich Presence
-    - [-] LRCLIB
-    - [ ] last.fm
-    - [ ] ListenBrainz
+    - [-] LRCLIB (lyrics)
+    - [ ] last.fm (scrobbling)
+    - [ ] ListenBrainz (scrobbling)
+    - [ ] MusicBrainz (metadata)
 - [ ] Now Playing screen
 - [ ] Queues
 
