@@ -9,7 +9,6 @@ Hypothesis drives the real Database against a real temp folder and SQLite file
 through random sequences of: add file, delete file, play song, add song to
 playlist, run a library update. The disk is the source of truth; nothing is mocked.
 """
-import asyncio
 import os
 import shutil
 import tempfile
@@ -87,7 +86,7 @@ class LibrarySync(RuleBasedStateMachine):
     def import_initial(self, data):
         for name, sub in data.draw(st.lists(st.tuples(self.NAMES, st.booleans()), max_size=5)):
             write_audio(self._file(name, sub))
-        asyncio.run(self.db.import_library(self.lib))
+        self.db.import_library(self.lib)
         self.check_matches_disk("import_library")
 
     @rule(data=st.data(), sub=st.booleans())
@@ -183,5 +182,5 @@ def test_import_survives_corrupt_flac(tmp_path):
     (lib / "fine.wav").write_bytes(b"")
     shutil.copy("schema.sql", tmp_path / "schema.sql")
     db = Database(str(tmp_path / "database.db"), str(tmp_path / "schema.sql"))
-    asyncio.run(db.import_library(str(lib)))
+    db.import_library(str(lib))
     assert {s.filepath for s in db.get_all_songs()} == disk_songs(str(lib))

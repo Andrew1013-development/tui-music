@@ -1,2 +1,2 @@
 #! /usr/bin/bash
-textual run main.py
+textual run --dev main.py

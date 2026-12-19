@@ -1,21 +1,7 @@
-ThemePreview {
-    layout: grid;
-    grid-size: 3;
-    height: auto;
-    padding: 2;
-}
-.cell {
+ThemePicker {
     height: auto;
 }
-.header {
-    background: $primary-background;
-}
-.highlight-column {
-    background: $primary-background-darken-2;
-}
-.normal-column {
-    background: $surface;
-}
-.selected-column {
-    background: $primary;
+ThemePicker DataTable {
+    height: auto;
+    margin: 1 0;
 }

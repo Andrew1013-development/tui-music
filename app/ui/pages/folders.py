@@ -22,6 +22,8 @@ class FoldersPage(Horizontal):
         yield FoldersTree(self.app.cf.library_path)
         yield FileDetails()
     def on_directory_tree_file_selected(self, event: DirectoryTree.FileSelected):
+        if not event.path.is_file(): # a missing library root is reported as a selected "file"
+            return
         self.add_class("details")
         self.query_one(FileDetails).populate(event.path)
     def action_return(self):

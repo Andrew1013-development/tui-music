@@ -36,7 +36,7 @@ def make_app():
         fixture (see conversation history / handoff doc for the
         exploratory session that confirmed this distinction).
 
-    app.query_one(selector) is wired to a per-selector dict so that,
+    app.get_screen("main").query_one(selector) is wired to a per-selector dict so that,
     e.g., "#songs_view" and "#albums_grid" resolve to distinguishable
     mock widgets -- a bare MagicMock() would return the same shared
     child mock for every selector, making it impossible to assert that
@@ -61,7 +61,9 @@ def make_app():
         def query_one(selector, *args, **kwargs):
             widgets.setdefault(selector, MagicMock(name=f"widget[{selector}]"))
             return widgets[selector]
-        app.query_one.side_effect = query_one
+        main_screen = MagicMock(name="screen[main]")
+        main_screen.query_one.side_effect = query_one
+        app.get_screen.side_effect = lambda name: {"main": main_screen}[name]
         app.widgets = widgets  # test-only convenience handle, not part of the real App API
 
         call_order = []
@@ -159,18 +161,15 @@ class TestAppExitDispatch:
 
 
 class TestAppRestartDispatch:
-    async def test_action_quit_is_awaited_exactly_once(self, make_app):
-        # orchestrate() contains two separate `if isinstance(message,
-        # AppRestart):` blocks; the second is dead code (just `pass`).
-        # Confirmed by running it that this does NOT cause action_quit
-        # to be awaited twice -- this test is a regression guard in case
-        # that dead block is ever "filled in" later.
+    async def test_switches_to_main_screen_without_quitting(self, make_app):
+        # Finishing setup opens the app; it used to quit instead.
         app = make_app(first_start=True)
         mo = MessageOrchestrator(app)
 
         await mo.orchestrate(AppRestart())
 
-        assert app.action_quit.await_count == 1
+        app.switch_screen.assert_called_once_with("main")
+        assert app.action_quit.await_count == 0
     async def test_first_start_true_flips_to_false(self, make_app):
         app = make_app(first_start=True)
         mo = MessageOrchestrator(app)

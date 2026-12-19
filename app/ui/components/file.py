@@ -101,12 +101,16 @@ class FileBrowser(Vertical):
         self._refresh()
     def on_show(self):
         self.query_one(ListView).focus()
+    def _target(self) -> Path:
+        """The folder "Select folder" picks: the highlighted subfolder, else the folder being viewed."""
+        item = self.query_one(ListView).highlighted_child
+        if isinstance(item, FileItem) and item.is_dir and not item._is_parent:
+            return item.path
+        return self.path
     @on(ListView.Highlighted)
-    def _update_file_display(self, event: ListView.Highlighted):
-        if event.item is None:
-            self.query_one("#selected-file-display", Static).update(content="")
-            return
-        self.query_one("#selected-file-display", Static).update(content=event.item.path.name)
+    def _update_file_display(self):
+        target = self._target()
+        self.query_one("#selected-file-display", Static).update(content=target.name or str(target)) # drive roots have no name
     @on(ListView.Selected)
     def _navigate_to_selected(self, event: ListView.Selected):
         if event.item.is_dir:
@@ -141,12 +145,7 @@ class FileBrowser(Vertical):
         self.post_message(self.Dismissed())
     @on(Button.Pressed, "#select-button")
     def action_select(self):
-
-        if self.query_one("#selected-file-display", Static).content == "":
-            selected_path = self.query_one("#path-display", Static).content
-        else:
-            selected_path = self.path / str(self.query_one("#selected-file-display", Static).content)
-        self.post_message(self.Selected(selected_path))
+        self.post_message(self.Selected(self._target()))
     def _refresh(self):
         entries = []
         
@@ -163,6 +162,8 @@ class FileBrowser(Vertical):
             )
             entries.extend([FileItem(Path(f).resolve()) for f in paths])
         except PermissionError:
-            entries.append(ListItem(Label("Permission denied.")))
+            entries.append(ListItem(Label("Permission denied."), disabled=True))
+        except FileNotFoundError: # e.g. the default ~/Music on a fresh install; ".." still leads out. disabled: no .path to highlight
+            entries.append(ListItem(Label("Folder not found."), disabled=True))
         file_display.extend(entries)
         path_display.update(content=str(self.path))

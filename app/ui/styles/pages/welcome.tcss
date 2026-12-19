@@ -9,6 +9,11 @@
     padding: 0 2;
     border: hkey white;
 }
+#navigation-bar {
+    height: 5;
+    padding: 0 2;
+    border: hkey white;
+}
 #brand-badge {
     width: 50%;
 }

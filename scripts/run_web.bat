@@ -1,0 +1,1 @@
+textual serve --dev main.py

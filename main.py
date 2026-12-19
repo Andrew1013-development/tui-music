@@ -4,7 +4,6 @@ import time
 from textual import on
 from textual.app import App
 from textual.logging import TextualHandler
-from textual.screen import Screen
 
 from app.ui.main import MainScreen
 from app.ui.loading import LoadingScreen
@@ -70,11 +69,10 @@ class TUIMusic(App[None]):
         self.cf = Configuration()
         self.rp = RichPresence("1450803210024648826")
         self.mo = MessageOrchestrator(self)
-    # override the default screen getter to use custom default screen
-    def get_default_screen(self) -> Screen:
-        return MainScreen()
     # impose loading screen on top of app screen -> mask loading procedure
     def on_mount(self):
+        if self.cf.theme in self.available_themes: # old configs may hold misspelled names, e.g. "cappuccin-mocha"
+            self.theme = self.cf.theme
         self.push_screen("loading")
     # override the default quit action to force cleanup tasks
     async def action_quit(self):

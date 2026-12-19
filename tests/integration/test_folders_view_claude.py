@@ -91,6 +91,13 @@ class TestFoldersPageSelection:
 
             assert page.has_class("details") is True
             assert page.query_one(FileDetails).query_one("#filename").content == "song.mp3"
+    async def test_missing_library_folder_mounts_without_details(self, make_harness_app, fake_db, real_cf, tmp_path):
+        # DirectoryTree reports a missing root as a selected file; populate() used to stat it and crash.
+        real_cf.library_path = str(tmp_path / "Music")
+        app = make_harness_app(FoldersPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.query_one(FoldersPage).has_class("details") is False
     async def test_action_return_removes_details_class(self, make_harness_app, fake_db, real_cf, tmp_path):
         real_cf.library_path = str(tmp_path)
         app = make_harness_app(FoldersPage(), db=fake_db, cf=real_cf)

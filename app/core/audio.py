@@ -1,6 +1,7 @@
 from just_playback import Playback
 import logging
 import os
+from pathlib import Path
 
 __version__ = "v0.0.3"
 logger = logging.getLogger(__name__)
@@ -52,12 +53,14 @@ class SetupAudioPlayback:
     _bgm_volume: float # 0.0 -> 1.0
     _sfx: Playback
 
-    # asset paths
-    BGM_TRACK = "./assets/setup/bgm.mp3"
-    SFX_TIP_IN = "./assets/setup/sfx_tip_in.wav"
-    SFX_TIP_OUT = "./assets/setup/sfx_tip_out.wav"
-    SFX_NAVIGATE = "./assets/setup/sfx_navigate.wav"
-    SFX_CONFIRM = "./assets/setup/sfx_confirm.wav"
+    # asset paths, relative to this file so they work from any working directory
+    ASSETS = Path(__file__).parent.parent / "assets" / "setup"
+    BGM_TRACK = str(ASSETS / "bgm.mp3")
+    BGM_VOLUME = 0.1
+    SFX_TIP = str(ASSETS / "sfx_tip.wav")
+    SFX_NAVIGATE = str(ASSETS / "sfx_navigate.wav")
+    SFX_CONFIRM = str(ASSETS / "sfx_confirm.wav")
+    SFX_BACK = str(ASSETS / "sfx_back.wav")
 
     def __init__(self) -> None:
         self._bgm = Playback()
@@ -74,33 +77,19 @@ class SetupAudioPlayback:
             return
         self._bgm.load_file(self.BGM_TRACK)
         self._bgm.loop_at_end(True)
-        self._set_bgm_volume(0.0)
+        self._set_bgm_volume(self.BGM_VOLUME)
         self._bgm.play()
-    def sfx_tip_in(self) -> None: self._play_sfx(self.SFX_TIP_IN)
-    def sfx_tip_out(self) -> None: self._play_sfx(self.SFX_TIP_OUT)
+    def sfx_tip(self) -> None: self._play_sfx(self.SFX_TIP)
     def sfx_navigate(self) -> None: self._play_sfx(self.SFX_NAVIGATE)
     def sfx_confirm(self) -> None: self._play_sfx(self.SFX_CONFIRM)
+    def sfx_back(self) -> None: self._play_sfx(self.SFX_BACK)
     def teardown(self) -> None:
         if self._bgm.active:
             self._bgm.stop()
         if self._sfx.active:
-            self._bgm.stop()
+            self._sfx.stop()
+    def toggle_bgm_mute(self) -> None:
+        self._set_bgm_volume(0.0 if self._bgm.volume else self.BGM_VOLUME)
     def _set_bgm_volume(self, vol: float):
         self._bgm_volume = vol
         self._bgm.set_volume(vol)
-
-if __name__ == "__main__":
-    ap2 = AudioPlayback()
-    ap2.play("E:\\python\\testlibrary\\mp3_midnightdaydream_askmeagainsometime_inst_full.mp3")
-    input("Press Enter to pause")
-    ap2.pause()
-    input("Press Enter to resume")
-    ap2.resume()
-    input("Press Enter to seek 25 seconds forward")
-    print(ap2.current_time)
-    ap2.seek(25.0)
-    print(ap2.current_time)
-    input("Press Enter to set volume to 25%")
-    ap2.set_volume(25)
-    input("Press Enter to stop")
-    ap2.stop()

@@ -3,6 +3,7 @@ from os.path import join, dirname, basename, splitext
 from typing import Optional, Callable
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
+from contextlib import closing
 import logging
 import asyncio
 
@@ -36,7 +37,7 @@ class Database:
                     scan_cnt += 1
             await asyncio.sleep(0)
         return scan_cnt
-    async def import_library(
+    def import_library(
         self,
         library_path: str,
         path_callback: Callable[[str], None] | None = None,
@@ -52,21 +53,36 @@ class Database:
         :type path_callback: Callable[[str], None]
         :param progress_callback: callback to run when import count updates
         :type progress_callback: Callable[[int], None]
-        :param finish_callback: callback to run after the import is finished
+        :param finish_callback: callback to run after the import is finished, with the number of songs added
         :type finish_callback: Callable[[int], None]
+
+        Blocking: run it in a thread worker. The callbacks run on that thread.
+        Files already in the database are skipped; progress counts every song file seen.
         """
         import_cnt = 0
+        seen_cnt = 0
+        known = self._get_all_filepaths()
 
-        for (root, _, files) in walk(library_path): # ignore directories
-            for file in files:
-                if self._is_song(file):
+        # shortcut: one transaction for the whole import, so a crash mid-import loses the batch; commit every few hundred files if that matters
+        with closing(self._get_connection()) as conn:
+            cursor = conn.cursor()
+            for (root, _, files) in walk(library_path): # ignore directories
+                for file in files:
+                    if not self._is_song(file):
+                        continue
+                    path = join(root, file)
                     if path_callback:
-                        path_callback(join(root, file))
-                    self.add_song(Song.from_file(file, root))
-                    import_cnt += 1
+                        path_callback(path)
+                    if path not in known:
+                        try:
+                            self._insert_song(cursor, Song.from_file(file, root))
+                            import_cnt += 1
+                        except Exception as e: # one bad file must not abort the import, as in add_song
+                            logger.error(f"Skipping {path}: {e}")
+                    seen_cnt += 1
                     if progress_callback:
-                        progress_callback(import_cnt)
-                    await asyncio.sleep(0)
+                        progress_callback(seen_cnt)
+            conn.commit()
         if finish_callback:
             finish_callback(import_cnt)
     def update_library(self, library_path: str, finish_callback: Callable[[int, int, int], None]) -> None:
@@ -169,20 +185,7 @@ class Database:
             cursor = conn.cursor()
             try:
                 cursor.execute("BEGIN TRANSACTION")
-                # handling artists
-                artists = self._split_artists(song.artist)
-                main_artist_id = self._get_or_create_id(cursor, "artists", artists[0])
-                # handling albums
-                if song.album:
-                    song.album_id = self._get_or_create_id(cursor, "albums", song.album, {"year": song.year, "artist_id": main_artist_id})
-                # handling songs
-                cursor.execute(f"INSERT INTO songs (title, artist, album_id, track_number, year, plays, duration, filepath) " \
-                          "VALUES (:title, :artist, :album_id, :track_number, :year, :plays, :duration, :filepath)", song.to_dict())
-                song_id = cursor.lastrowid
-                # linking artists to song
-                for artist in artists:
-                    artist_id = self._get_or_create_id(cursor, "artists", artist)
-                    cursor.execute("INSERT OR REPLACE INTO song_to_artist (song_id, artist_id) VALUES (?, ?)", (song_id, artist_id))
+                song_id = self._insert_song(cursor, song)
                 conn.commit()
                 return song_id
             except IntegrityError:
@@ -193,6 +196,23 @@ class Database:
                 logger.error(e)
                 conn.rollback()
                 return None
+    def _insert_song(self, cursor: Cursor, song: Song) -> int:
+        """Insert one song with its artists and album on the caller's cursor; the caller commits."""
+        # handling artists
+        artists = self._split_artists(song.artist)
+        main_artist_id = self._get_or_create_id(cursor, "artists", artists[0])
+        # handling albums
+        if song.album:
+            song.album_id = self._get_or_create_id(cursor, "albums", song.album, {"year": song.year, "artist_id": main_artist_id})
+        # handling songs
+        cursor.execute(f"INSERT INTO songs (title, artist, album_id, track_number, year, plays, duration, filepath) " \
+                  "VALUES (:title, :artist, :album_id, :track_number, :year, :plays, :duration, :filepath)", song.to_dict())
+        song_id = cursor.lastrowid
+        # linking artists to song
+        for artist in artists:
+            artist_id = self._get_or_create_id(cursor, "artists", artist)
+            cursor.execute("INSERT OR REPLACE INTO song_to_artist (song_id, artist_id) VALUES (?, ?)", (song_id, artist_id))
+        return song_id
     def update_song(self, song: Song, key: str, value: str | int | float):
         if key not in self.SONG_ATTRIBUTES:
             raise ValueError("invalid key")

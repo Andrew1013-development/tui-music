@@ -1,1 +1,1 @@
-textual run main.py
+textual run --dev main.py

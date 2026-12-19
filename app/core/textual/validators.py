@@ -3,8 +3,7 @@ from textual.validation import Validator, ValidationResult
 
 class PathValidator(Validator):
     def validate(self, value: str) -> ValidationResult:
-        test = Path(value)
-        if test.exists():
+        if value.strip() and Path(value).is_dir(): # "" would mean the cwd
             return self.success()
         else:
             return self.failure()

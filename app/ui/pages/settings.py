@@ -1,45 +1,16 @@
 import logging
+from functools import partial
 
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll, VerticalGroup, HorizontalGroup
-from textual.widgets import Static, Switch, Input, Button, Select, Label, RadioSet, RadioButton, Rule
+from textual.widgets import Static, Switch, Input, Button, Select, Label, Rule
 from textual.validation import Integer
 
 from ...core.textual.messages import DatabaseUpdate, AppReset
-from ..components.theme import ThemePreview
+from ..components.theme import ThemePicker
 
 logger = logging.getLogger(__name__)
-
-THEMES = [
-    [
-        ("ANSI Dark", "ansi-dark"),
-        ("Atom One Dark", "atom-one-dark"),
-        ("Textual Dark", "textual-dark"),
-        ("Tokyo Night", "tokyo-night"),
-    ],
-    [
-        ("ANSI Light", "ansi-light"),
-        ("Atom One Light", "atom-one-light"),
-        ("Solarized Light", "solarized-light"),
-        ("Textual Light", "textual-light"),
-    ],
-    [
-        ("Cappuccin Frappe", "cappuccin-frappe"),
-        ("Cappuccin Latte", "cappuccin-latte"),
-        ("Cappuccin Macchiato", "cappuccin-macchiato"),
-        ("Cappuccin Mocha", "cappuccin-mocha"),
-        ("Dracula", "dracula"),
-        ("Flexoki", "flexoki"),
-        ("Gruvbox", "gruvbox"),
-        ("Monokai", "monokai"),
-        ("Nord", "nord"),
-        ("Rose Pine", "rose-pine"),
-        ("Rose Pine Dawn", "rose-pine-dawn"),
-        ("Rose Pine Moon", "rose-pine-moon"),
-        ("Solarized Dark", "solarized-dark"),
-    ],
-]
 
 class SettingsSection(VerticalGroup):
     pass
@@ -114,16 +85,7 @@ class SettingsPage(VerticalScroll):
         yield Rule()
         # appearance settings
         yield Static("Appearance", classes="section-heading")
-        with HorizontalGroup(classes="settings-inline"):
-            yield Label("Color scheme")
-            with RadioSet(id="color-scheme"):
-                yield RadioButton("Dark mode")
-                yield RadioButton("Light mode")
-                yield RadioButton("Custom color scheme")
-        with HorizontalGroup(classes="settings-inline"):
-            yield Label("Theme")
-            yield Select(THEMES[self.app.cf.color_scheme], id="theme")
-        yield ThemePreview()
+        yield ThemePicker()
         yield Rule()
         # update settings
         yield Static("Update", classes="section-heading")
@@ -146,8 +108,6 @@ class SettingsPage(VerticalScroll):
         self.query_one("#lrc", Switch).value = self.app.cf.lrc
         self.query_one("#last_fm", Switch).value = self.app.cf.last_fm
         self.query_one("#logging_level", Select).value = self.app.cf.logging_level
-        #self.query_one("#color-scheme", RadioSet).pressed_index = self.app.cf.color_scheme
-        self.query_one("#theme", Select).value = self.app.cf.theme
     def on_switch_changed(self, event: Switch.Changed):
         match (event.switch.id):
             case "remember":
@@ -166,8 +126,6 @@ class SettingsPage(VerticalScroll):
                 self.app.cf.library_update = event.value
             case "shuffle_algorithm":
                 self.app.cf.shuffle_algorithm = event.value
-            case "theme":
-                self.app.cf.theme = event.value
     def on_input_changed(self, event: Input.Submitted):
         if not event.input.value:
             return
@@ -176,19 +134,19 @@ class SettingsPage(VerticalScroll):
                 self.app.cf.volume_interval = int(event.value)
             case "playback_interval":
                 self.app.cf.playback_interval = int(event.value)
-    def on_radio_set_changed(self, event: RadioSet.Changed):
-        self.app.cf.color_scheme = event.radio_set.pressed_index
     @on(Button.Pressed, "#import_button")
     def import_library(self):
         path = self.query_one("#library_path", Input).value
         self.notify(f"Importing library from {path}...", title="Library")
         self.app.cf.library_path = path
         self.run_worker(
-            self.app.db.import_library(
+            partial(
+                self.app.db.import_library,
                 path,
-                finish_callback=self._post_import_library
+                finish_callback=lambda import_cnt: self.app.call_from_thread(self._post_import_library, import_cnt),
             ),
-            exclusive=True
+            thread=True,
+            exclusive=True,
         )
     @on(Button.Pressed, "#update_button")
     def update_library(self):

@@ -1,8 +1,10 @@
+import asyncio
 import logging
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from textual.widgets import Switch, Select, Input, RadioSet
+from textual.widgets import Switch, Select, Input, RadioSet, RadioButton
+from textual.widgets.select import InvalidSelectValueError
 
 from app.ui.pages.settings import SettingsPage
 from app.core.textual.messages import AppReset
@@ -50,6 +52,7 @@ class TestSettingsPageSwitchesAndSelects:
             select.value = "tokyo-night"
             await pilot.pause()
             assert real_cf.theme == "tokyo-night"
+            assert app.theme == "tokyo-night"  # live preview
     async def test_logging_level_select_does_not_persist_the_change(self, make_harness_app, fake_db, real_cf):
         # Real, confirmed bug: on_select_changed()'s match statement has
         # no `case "logging_level":` at all -- the other four Selects
@@ -119,36 +122,31 @@ class TestSettingsPageInputHandling:
 
 
 class TestSettingsPageAppearanceSync:
-    async def test_radio_set_does_not_reflect_persisted_color_scheme(self, make_harness_app, fake_db, real_cf):
-        # Real, confirmed bug: the sync line in on_mount is commented out
-        # (`#self.query_one("#color-scheme", RadioSet).pressed_index =
-        # self.app.cf.color_scheme`). A consistent, non-crashing
-        # color_scheme/theme pairing is used here specifically to isolate
-        # this finding from the separate mismatch-crash finding below.
-        real_cf.color_scheme = 0
-        real_cf.theme = "tokyo-night"
+    async def test_radio_set_and_select_reflect_persisted_config(self, make_harness_app, fake_db, real_cf):
+        real_cf.color_scheme = 1
+        real_cf.theme = "textual-light"
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
-            radio_set = app.query_one("#color-scheme", RadioSet)
-            assert radio_set.pressed_index == -1  # nothing selected, regardless of cf.color_scheme
-    async def test_mismatched_color_scheme_and_theme_crashes_on_mount(self, make_harness_app, fake_db, real_cf):
-        # Real, confirmed bug, and a likely consequence of the sync gap
-        # above: color_scheme and theme are two independent Configuration
-        # properties with nothing enforcing they stay consistent. compose()
-        # builds the "#theme" Select from THEMES[cf.color_scheme], and
-        # on_mount() then sets that Select's value to cf.theme -- if
-        # cf.theme isn't a member of THAT specific sublist (easy to reach:
-        # this fixture's default theme is "textual-dark", a member of
-        # THEMES[0], and here color_scheme is changed to 2 alone, with
-        # theme left untouched), Select's own validation rejects it and
-        # opening Settings crashes outright.
-        real_cf.color_scheme = 2
-        # cf.theme deliberately left at its default ("textual-dark"),
-        # which only belongs to THEMES[0]
+            assert app.query_one("#color-scheme", RadioSet).pressed_index == 1
+            assert app.query_one("#theme", Select).value == "textual-light"
+    async def test_mismatched_color_scheme_and_theme_opens_with_blank_select(self, make_harness_app, fake_db, real_cf):
+        # Used to crash on mount: the Select was set to a theme outside its option list.
+        real_cf.color_scheme = 1
+        real_cf.theme = "textual-dark"
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
-        with pytest.raises(Exception):
-            async with app.run_test() as pilot:
-                pass
+        async with app.run_test() as pilot:
+            assert app.query_one("#theme", Select).value is Select.NULL
+    async def test_switching_to_light_lists_only_light_themes(self, make_harness_app, fake_db, real_cf):
+        real_cf.color_scheme = 0
+        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            app.query_one("#color-scheme", RadioSet).query(RadioButton).last().value = True
+            await pilot.pause()
+            assert real_cf.color_scheme == 1
+            select = app.query_one("#theme", Select)
+            select.value = "textual-light"
+            with pytest.raises(InvalidSelectValueError):
+                select.value = "textual-dark"
 
 
 class TestSettingsPageLibraryButtons:
@@ -158,12 +156,18 @@ class TestSettingsPageLibraryButtons:
             page = app.query_one(SettingsPage)
             app.query_one("#library_path", Input).value = str(tmp_path)
             await pilot.pause()
+            # autospec'd methods look like coroutine functions to inspect, so Textual would await the result;
+            # a plain MagicMock is called like the real, blocking import_library
+            fake_db.import_library = MagicMock()
             page.import_library()
-            await pilot.pause()
+            await app.workers.wait_for_complete()  # the import runs in a thread worker
             assert real_cf.library_path == str(tmp_path)
             args, kwargs = fake_db.import_library.call_args
             assert args[0] == str(tmp_path)
-            assert kwargs["finish_callback"] == page._post_import_library
+            # the finish callback runs on the worker thread and must hop to the app thread
+            page._post_import_library = MagicMock()
+            await asyncio.to_thread(kwargs["finish_callback"], 5)
+            page._post_import_library.assert_called_once_with(5)
     async def test_update_button_dispatches_to_db(self, make_harness_app, fake_db, real_cf):
         real_cf.library_path = "/music"
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)

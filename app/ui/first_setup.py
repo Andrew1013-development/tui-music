@@ -1,4 +1,6 @@
 from pathlib import Path
+from functools import partial
+from abc import ABC, abstractmethod
 
 from textual import on
 from textual.app import ComposeResult, RenderResult
@@ -9,6 +11,7 @@ from textual.widgets import ContentSwitcher, Static, Button, Footer, Label, Prog
 from textual.binding import Binding
 from textual.timer import Timer
 from textual.reactive import reactive
+from textual.events import Key
 
 from rich.spinner import Spinner
 from rich.table import Table
@@ -19,6 +22,7 @@ from ..core.textual.messages import AppRestart
 from ..core.textual.validators import PathValidator
 
 from .components.file import FileBrowser
+from .components.theme import ThemePicker
 
 TIP_DELAY = 1.5
 
@@ -101,12 +105,11 @@ class Page(Vertical):
     def _display_tip(self):
         self.query_one(Vertical).add_class("tip-border")
         self.query_one(TipCard).display = True
-        self._tip_displayed = True
+        self._tip_displayed = True # mark tip has been automatically displayed, no more auto display
         self._tip_timer = None
     def _hide_tip(self):
         self.query_one(Vertical).remove_class("tip-border")
         self.query_one(TipCard).display = False
-        self._tip_displayed = False
 
 class FirstSetupScreen(Screen):
     PAGE_IDS = [
@@ -114,9 +117,7 @@ class FirstSetupScreen(Screen):
         "online", "library-scanning", "setup-finished"
     ]
     BINDINGS = [
-        Binding("left", "retreat_page", "Previous page"),
-        Binding("right", "advance_page", "Next page"),
-        Binding("m", "mute_bgm", "Mute BGM"),
+        Binding("m", "mute_bgm", "Mute/unmute BGM"),
     ]
 
     cur_page: int = 0
@@ -164,51 +165,48 @@ class FirstSetupScreen(Screen):
                 display_tip=False,
                 id="setup-finished"
             )
+        with Horizontal(id="navigation-bar"):
+            yield Button("Previous", id="prev_button")
+            yield Button("Next", id="next_button")
         yield Footer()
     def _update(self) -> None:
         self.query_one("#page-switcher", ContentSwitcher).current = self.PAGE_IDS[self.cur_page]
         self.query_one("#setup-progress", Static).content = f"Setup - {self.cur_page + 1} of {len(self.PAGE_IDS)}"
+        self.refresh_nav()
     def on_mount(self):
         self._sap.start_bgm()
         self._update()
     def on_unmount(self):
         self._sap.teardown()
-    def action_advance_page(self) -> None:
-        self.cur_page += 1
-        self.refresh_bindings()
-        self._update()
-    def action_retreat_page(self) -> None:
-        self.cur_page -= 1
-        self.refresh_bindings()
-        self._update()
+    @on(Button.Pressed, "#prev_button")
+    def action_prev_page(self) -> None:
+        if self.can_leave(forward=False):
+            self.cur_page -= 1
+            self._sap.sfx_back()
+            self._update()
+    @on(Button.Pressed, "#next_button")
+    def action_next_page(self) -> None:
+        if self.can_leave(forward=True):
+            self.cur_page += 1
+            self._sap.sfx_confirm()
+            self._update()
     def action_mute_bgm(self):
-        self._sap._set_bgm_volume(0.0)
-    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        cur_page_id = self.PAGE_IDS[self.cur_page]
-        match action:
-            case "retreat_page":
-                if cur_page_id == "library-selection":
-                    lib_page = self.query_one(LibrarySelectionPage)
-                    return (
-                        self.cur_page > 0
-                        and lib_page.is_complete
-                        and not lib_page.query_one(FileBrowser).display
-                    )
-                if cur_page_id == "library-scanning":
-                    return self.cur_page > 0 and self.query_one(LibraryScanningPage).is_complete
-                return self.cur_page > 0
-            case "advance_page":
-                if cur_page_id == "library-selection":
-                    lib_page = self.query_one(LibrarySelectionPage)
-                    return (
-                        self.cur_page < len(self.PAGE_IDS) - 1
-                        and lib_page.is_complete
-                        and not lib_page.query_one(FileBrowser).display
-                    )
-                if cur_page_id == "library-scanning":
-                    return self.cur_page < len(self.PAGE_IDS) - 1 and self.query_one(LibraryScanningPage).is_complete
-                return self.cur_page < len(self.PAGE_IDS) - 1
-        return True
+        self._sap.toggle_bgm_mute()
+    def can_leave(self, forward: bool) -> bool:
+        page_id = self.PAGE_IDS[self.cur_page]
+        if page_id == "library-selection":
+            lib_page = self.query_one(LibrarySelectionPage)
+            if not lib_page.is_complete or lib_page.query_one(FileBrowser).display:
+                return False
+        if page_id == "library-scanning":
+            scan_page = self.query_one(LibraryScanningPage)
+            if scan_page.importing or (forward and not scan_page.is_complete): # back is fine until an import starts
+                return False
+        return self.cur_page < len(self.PAGE_IDS) - 1 if forward else self.cur_page > 0
+    def refresh_nav(self) -> None:
+        """Pages call this when their completeness changes."""
+        self.query_one("#prev_button", Button).disabled = not self.can_leave(forward=False)
+        self.query_one("#next_button", Button).disabled = not self.can_leave(forward=True)
 
 class FirstStartPage(Page):
     def compose_content(self) -> ComposeResult:
@@ -220,6 +218,7 @@ class AppearancePage(Page):
         yield Static("Appearance")
         yield Static("Choose your preferred color scheme")
         yield Static("Choose a theme of your liking")
+        yield ThemePicker()
 
 class LibrarySelectionPage(Page):
     is_complete: reactive[bool] = reactive(False)
@@ -239,7 +238,7 @@ class LibrarySelectionPage(Page):
         input_widget = self.query_one("#library-path", Input)
         result = input_widget.validate(input_widget.value)
         self.is_complete = result is None or result.is_valid
-        self.screen.refresh_bindings()
+        self.screen.refresh_nav()
     def _hide_file_browser(self) -> None:
         self.query_one(FileBrowser).display = False
         self.query_one("#browse-button").display = True
@@ -249,11 +248,11 @@ class LibrarySelectionPage(Page):
         self.query_one("#browse-button").display = False
         self.query_one("#library-path").display = False
         self.query_one(FileBrowser).display = True
-        self.screen.refresh_bindings()
+        self.screen.refresh_nav()
     @on(FileBrowser.Dismissed)
     def hide_file_browser(self) -> None:
         self._hide_file_browser()
-        self.screen.refresh_bindings()
+        self.screen.refresh_nav()
     @on(FileBrowser.Selected)
     def close_file_browser(self, event: FileBrowser.Selected):
         self.query_one("#library-path", Input).value = str(event.path)
@@ -261,11 +260,19 @@ class LibrarySelectionPage(Page):
         self.screen.query_one(LibraryScanningPage).path_changed = True
         self._hide_file_browser()
         self.is_complete = True
-        self.screen.refresh_bindings()
-    @on(Input.Submitted)
+        self.screen.refresh_nav()
+    @on(Input.Changed, "#library-path")
+    def edit_path(self, event: Input.Changed) -> None:
+        # Next stays off while the box differs from the saved path: an edit counts once submitted with Enter
+        self.is_complete = event.value == self.app.cf.library_path and PathValidator().validate(event.value).is_valid
+        self.screen.refresh_nav()
+    @on(Input.Submitted, "#library-path")
     def check_path(self, event: Input.Submitted) -> None:
+        if event.validation_result.is_valid and event.value != self.app.cf.library_path:
+            self.app.cf.library_path = event.value
+            self.screen.query_one(LibraryScanningPage).path_changed = True
         self.is_complete = event.validation_result.is_valid
-        self.screen.refresh_bindings()
+        self.screen.refresh_nav()
 
 class PlaybackSettingsPage(Page):
     def compose_content(self) -> ComposeResult:
@@ -285,7 +292,11 @@ class OnlinePage(Page):
         yield Static("Fetches additional artist information")
 
 class LibraryScanningPage(Page):
-    _total_files: int
+    _total_files: int = 0
+    _path: str = ""
+    _seen_cnt: int = 0
+    _imported: bool = False
+    importing: bool = False
     is_complete: reactive[bool] = reactive(False)
     path_changed: reactive[bool] = reactive(True)
 
@@ -295,46 +306,62 @@ class LibraryScanningPage(Page):
         yield ProgressBar(total=1)
         yield Static("? / ? files", id="file-counter")
         yield StatsCard()
-        yield Button("Start scanning", id="start-scan")
+        yield Button("Start scanning", id="start-scan", disabled=True) # enabled once _refresh_scan has the count
     #def on_show(self) -> None:
     #    self.run_worker(self._refresh_scan())
     @on(Button.Pressed, "#start-scan")
     def start_scan(self) -> None:
         self.query_one("#title", Static).update("Importing your library to TUIMusic...")
         self.query_one("#start-scan", Button).disabled = True
-        self.run_worker(self.app.db.import_library(
-            self.app.cf.library_path,
+        self.importing = True
+        self._seen_cnt = 0
+        self.screen.refresh_nav()
+        self._progress_timer = self.set_interval(0.1, self._show_progress)
+        self.run_worker(partial(self._import, self.app.cf.library_path, self._imported), thread=True, exclusive=True)
+    def _import(self, path: str, purge: bool) -> None:
+        """Runs on a worker thread: the callbacks only store values, and the timer shows them."""
+        if purge: # a second import replaces the first, e.g. the user went back and picked another folder
+            self.app.db.purge_library(lambda: None)
+        self.app.db.import_library(
+            path,
             self._update_path,
             self._update_progress,
-            self._finish,
-        ))
+            lambda import_cnt: self.app.call_from_thread(self._finish, import_cnt),
+        )
     def watch_path_changed(self, path_changed: bool) -> None:
         if path_changed:
+            self.is_complete = False # the new folder must be imported before Next
             self.run_worker(self._refresh_scan())
-            self.notify("path selection changed")
     async def _refresh_scan(self) -> None:
+        self.query_one("#start-scan", Button).disabled = True
         self._total_files = await self.app.db.scan_library(self.app.cf.library_path)
-        self.notify(f"updated file count is {self._total_files}")
         self.query_one(ProgressBar).update(progress=0, total=self._total_files)
         self.query_one("#file-counter", Static).update(content=f"0 / {self._total_files} files")
         self.query_one("#title", Static).update(content="Scanning complete. Would you like to start importing?")
         self.query_one("#start-scan", Button).disabled = False
         self.path_changed = False
     def _update_path(self, path: str) -> None:
-        self.query_one(SpinnerWithText).text = path
-    def _update_progress(self, import_cnt: int):
-        self.query_one("#file-counter", Static).content = f"{import_cnt} / {self._total_files} files"
-        self.query_one(ProgressBar).progress = import_cnt
+        self._path = path
+    def _update_progress(self, seen_cnt: int):
+        self._seen_cnt = seen_cnt
+    def _show_progress(self) -> None:
+        self.query_one(SpinnerWithText).text = self._path
+        self.query_one("#file-counter", Static).content = f"{self._seen_cnt} / {self._total_files} files"
+        self.query_one(ProgressBar).progress = self._seen_cnt
     def _finish(self, import_cnt: int) -> None:
+        self.importing = False
+        self._imported = True
+        self._progress_timer.stop()
+        self._show_progress()
         self.query_one("#title", Static).update(f"Importing complete.")
         self.is_complete = True
-        self.screen.refresh_bindings()
+        self.screen.refresh_nav()
 
 class SetupFinishedPage(Page):
     def compose_content(self) -> ComposeResult:
         yield Static("Setup finished")
         yield Static("TUIMusic is all yours to use!")
-        yield Button("Restart to start using TUIMusic", id="restart-button")
+        yield Button("Start using TUIMusic", id="restart-button")
     @on(Button.Pressed, "#restart-button")
     def complete_setup(self):
         self.post_message(AppRestart())

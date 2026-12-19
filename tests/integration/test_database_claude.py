@@ -235,7 +235,7 @@ class TestLibrary:
         (tmp_path / "song1.mp3").write_bytes(b"not real audio")
         (tmp_path / "song2.flac").write_bytes(b"not real audio either")
         (tmp_path / "cover.jpg").write_bytes(b"ignored, not a recognised extension")
-        await db.import_library(str(tmp_path))
+        db.import_library(str(tmp_path))
         titles = sorted(s.title for s in db.get_all_songs())
         # mutagen can't parse either fake file, so Song.from_file falls
         # back to the filename and duration=0.0 -- exercised here as the
@@ -248,7 +248,7 @@ class TestLibrary:
         seen_paths = []
         progress_values = []
         finished = {}
-        await db.import_library(
+        db.import_library(
             str(tmp_path),
             path_callback=seen_paths.append,
             progress_callback=progress_values.append,
@@ -257,9 +257,26 @@ class TestLibrary:
         assert len(seen_paths) == 2
         assert progress_values == [1, 2]
         assert finished == {"count": 2}
+    async def test_import_library_twice_adds_nothing_the_second_time(self, db, tmp_path):
+        (tmp_path / "song1.mp3").write_bytes(b"")
+        (tmp_path / "song2.mp3").write_bytes(b"")
+        counts = []
+        db.import_library(str(tmp_path), finish_callback=counts.append)
+        db.import_library(str(tmp_path), finish_callback=counts.append)
+        assert counts == [2, 0]
+        assert db.library_count == 2
+    async def test_import_library_counts_only_new_songs(self, db, tmp_path):
+        (tmp_path / "known.mp3").write_bytes(b"")
+        db.import_library(str(tmp_path))
+        (tmp_path / "new.mp3").write_bytes(b"")
+        counts, progress = [], []
+        db.import_library(str(tmp_path), progress_callback=progress.append, finish_callback=counts.append)
+        assert counts == [1]
+        assert progress == [1, 2]  # progress counts every song file seen, so it reaches the scan total
+        assert db.library_count == 2
     async def test_import_library_skips_extensionless_file(self, db, tmp_path):
         (tmp_path / "LICENSE").write_bytes(b"")
-        await db.import_library(str(tmp_path))
+        db.import_library(str(tmp_path))
         assert db.get_all_songs() == []
 
     def test_update_library_detects_orphan_and_ghost(self, db, tmp_path):
