@@ -58,11 +58,47 @@ class TestFormatTimeFull:
         assert format_time_full(seconds) == expected
 
 class TestFormatStorageSize:
-    pass
+    @pytest.mark.parametrize(
+        "raw_size, expected",
+        [
+            (0, "0 bytes"),
+            (1, "1 bytes"),
+            (500, "500 bytes"),
+            (999, "999 bytes"),
+            (1000, "1.0KB"),
+            (1500, "1.5KB"),
+            (999_999, "1000.0KB"),  # rounds up to the next whole KB right at the MB boundary
+            (10**6, "1.0MB"),
+            (1_500_000, "1.5MB"),
+            (10**9, "1.0GB"),
+            (2_500_000_000, "2.5GB"),
+        ]
+    )
+    def test_correct_format(self, raw_size, expected):
+        assert format_storage_size(raw_size) == expected
+    def test_boundary_is_inclusive_going_up_a_unit(self):
+        # exactly at a threshold should already report in the *next* unit,
+        # not linger in the smaller one (guards off-by-one on the >= checks)
+        assert format_storage_size(10**3).endswith("KB")
+        assert format_storage_size(10**3 - 1).endswith("bytes")
+        assert format_storage_size(10**6).endswith("MB")
+        assert format_storage_size(10**6 - 1).endswith("KB")
+        assert format_storage_size(10**9).endswith("GB")
+        assert format_storage_size(10**9 - 1).endswith("MB")
 
 class TestHashStringToColor:
     def test_deterministic(self):
         assert hash_string_to_color("Project Wingman") == hash_string_to_color("Project Wingman")
     def test_format(self):
         res = hash_string_to_color("this is a test album string")
+        assert res.startswith("#") and len(res) == 7
+    def test_hex_digits_only(self):
+        res = hash_string_to_color("Aurras")
+        assert all(c in "0123456789abcdef" for c in res[1:])
+    def test_known_regression_value(self):
+        # locks the hashing algorithm (sha1 -> first 6 hex chars) against
+        # accidental changes, e.g. swapping sha1 for another hash function
+        assert hash_string_to_color("test") == "#a94a8f"
+    def test_empty_string_does_not_raise(self):
+        res = hash_string_to_color("")
         assert res.startswith("#") and len(res) == 7

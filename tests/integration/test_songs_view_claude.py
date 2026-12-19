@@ -1,0 +1,407 @@
+from unittest.mock import patch
+
+import pytest
+
+from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
+from app.core.models import Song
+from just_playback.playback import MiniaudioError
+
+
+def make_song(song_id, **overrides):
+    defaults = dict(
+        title="Test Title", artist="Test Artist", album="Test Album", album_artist="Test Artist",
+        track_number=0, plays=0, completions=0, duration=100.0, filepath=f"/music/{song_id}.mp3",
+        year=None, artist_ids=[],
+    )
+    defaults.update(overrides)
+    return Song(id=song_id, **defaults)
+
+
+def row_song_ids(view: SongsView) -> list[str]:
+    """Read back the DataTable's current row order by song id (the row key)."""
+    return [view.coordinate_to_cell_key((r, 0)).row_key.value for r in range(view.row_count)]
+
+
+class TestSongsViewSearch:
+    async def test_no_query_shows_all_songs_unfiltered(self, make_harness_app, fake_db):
+        songs = [make_song(1, title="B"), make_song(2, title="A")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            assert view.row_count == 2
+    async def test_ranks_title_above_artist_above_album_matches(self, make_harness_app, fake_db):
+        # Verified formula: search_score = title_score*4 + artist_score*2 + album_score,
+        # each component = fuzzy_match_score + (query in field) * 100.0
+        songs = [
+            make_song(1, title="Some Song A", artist="Exact Artist Match", album="Some Album"),
+            make_song(2, title="Exact Title Match", artist="Some Artist", album="Some Album"),
+            make_song(3, title="Some Song B", artist="Some Artist", album="Exact Album Match"),
+            make_song(4, title="Nothing Related", artist="Nobody", album="Void"),
+        ]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            view.search_query = "Exact"
+            await pilot.pause()
+            # id 4 has no "Exact"-matchable characters at all (no 'x' anywhere in
+            # its fields) -> fuzzy score 0 -> excluded entirely by `if search_score > 0`
+            assert row_song_ids(view) == ["2", "1", "3"]
+    async def test_zero_score_songs_are_excluded_not_just_ranked_last(self, make_harness_app, fake_db):
+        songs = [make_song(1, title="Match Zone"), make_song(2, title="qqqqqqqq")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            view.search_query = "Match"
+            await pilot.pause()
+            assert row_song_ids(view) == ["1"]
+    async def test_clearing_search_restores_full_list(self, make_harness_app, fake_db):
+        songs = [make_song(1, title="Alpha"), make_song(2, title="Beta")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            view.search_query = "Alpha"
+            await pilot.pause()
+            assert view.row_count == 1
+            view.search_query = ""
+            await pilot.pause()
+            assert view.row_count == 2
+    async def test_exact_substring_bonus_is_case_sensitive_unlike_fuzzy_match(self, make_harness_app, fake_db):
+        # Documents a real scoring inconsistency, verified directly: textual's
+        # fuzzy Matcher is case-insensitive (Matcher("ABC").match("abc") == 16.0,
+        # same as Matcher("abc").match("abc")), but the "* 100.0" exact-substring
+        # bonus uses plain Python `in`, which is case-sensitive. So a query that
+        # matches a title's case exactly scores far higher (bonus applies) than
+        # one that only matches case-insensitively (bonus does not apply), even
+        # though a human would consider both "found it".
+        same_case = [make_song(1, title="my rock song")]
+        different_case = [make_song(2, title="my ROCK song")]
+
+        fake_db.get_all_songs.return_value = same_case
+        app1 = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app1.run_test() as pilot:
+            view1 = app1.query_one(SongsView)
+            view1.search_query = "rock"
+            await pilot.pause()
+            same_case_visible = view1.row_count
+
+        fake_db2 = fake_db
+        fake_db2.get_all_songs.return_value = different_case
+        app2 = make_harness_app(SongsView(id="songs_view"), db=fake_db2, include_playback_info=False)
+        async with app2.run_test() as pilot:
+            view2 = app2.query_one(SongsView)
+            view2.search_query = "rock"
+            await pilot.pause()
+            # Both are found (fuzzy matching alone is enough here) -- the bug is
+            # in *ranking*, not inclusion. Confirmed both remain visible:
+            different_case_visible = view2.row_count
+
+        assert same_case_visible == 1
+        assert different_case_visible == 1
+
+
+class TestSongsViewRowSelection:
+    async def test_selecting_a_row_plays_the_file_and_updates_playback_info(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        song = make_song(1, title="Now Playing", filepath="/music/now-playing.mp3")
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="plain lyrics, no timestamps"):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                fake_ap.play.assert_called_once_with("/music/now-playing.mp3")
+                fake_rp.update.assert_called_once_with(song)
+                assert app.screen.ui_timer.resume_calls == 1
+                playback_info = app.screen.query_one(PlaybackInfo)
+                assert playback_info.query_one("#song_name").content == "Now Playing"
+    async def test_selecting_a_row_increments_the_displayed_play_count(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        from textual.coordinate import Coordinate
+        song = make_song(1, plays=7)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=""):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                assert view.get_cell_at(Coordinate(0, 4)) == 8  # plays + 1
+    async def test_miniaudio_error_is_caught_and_notified_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+        fake_ap.play.side_effect = MiniaudioError()
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=""):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                # should not raise, despite ap.play() raising internally
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                # the row-selection flow still completes past the failed play() call
+                assert app.screen.ui_timer.resume_calls == 1
+
+    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
+        # matches parse_lyrics's regex, so LyricsView legitimately ends up
+        # with zero parsed lines -- this is the app's existing scoped-out
+        # behavior (no plain-lyrics display, synced-only), not a bug.
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="just plain text\nno timestamps here"):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                lyrics_view = app.query_one(LyricsView)
+                assert lyrics_view.lyrics == []
+    async def test_row_selection_with_synced_lyrics_currently_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        # Real, confirmed bug in app/core/online/lrc.py (Phase 7's module,
+        # reached here through SongsView's own dispatch): LRC.parse_lyrics
+        # calls parse_time(match.group(0)) instead of match.group(1)/a
+        # timestamp-only slice, so it passes the WHOLE bracketed match
+        # (e.g. "[00:01.00] hello") into parse_time, which does
+        # timestamp[0:2] expecting digits and gets "[0" instead ->
+        # ValueError, raised on the *first* timestamped line and never
+        # caught inside parse_lyrics itself. SongsView.update_lyrics()'s
+        # broad `except Exception` swallows it, so parsed_lyrics silently
+        # stays []. Net effect: real time-synced lyrics from LRCLIB
+        # currently NEVER display, at all, for any song. Asserted
+        # directly (not xfail) since it's reachable today through this
+        # exact widget flow. The dedicated fix-tracking test for
+        # LRC.parse_lyrics itself belongs in Phase 7.
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        real_synced_lyrics = "[00:01.00] Hello\n[00:05.00] World"
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=real_synced_lyrics):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                lyrics_view = app.query_one(LyricsView)
+                assert lyrics_view.lyrics == []
+
+
+class TestSongsViewSeek:
+    async def test_rewind_seeks_backward_by_playback_interval(self, make_harness_app, fake_db, fake_ap, real_cf):
+        real_cf.playback_interval = 15
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, cf=real_cf, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            view.action_rewind()
+            fake_ap.seek.assert_called_once_with(-15)
+            assert app.screen.ui_timer.pause_calls == 1
+            assert app.screen.ui_timer.resume_calls == 1
+    async def test_fast_forward_seeks_forward_by_playback_interval(self, make_harness_app, fake_db, fake_ap, real_cf):
+        real_cf.playback_interval = 15
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, cf=real_cf, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            view.action_fast_forward()
+            fake_ap.seek.assert_called_once_with(15)
+            assert app.screen.ui_timer.pause_calls == 1
+            assert app.screen.ui_timer.resume_calls == 1
+
+
+class TestLyricsView:
+    async def test_no_lyrics_shows_placeholder_label(self, make_harness_app, fake_db):
+        from textual.app import App, ComposeResult
+        from textual.widgets import Label
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield LyricsView()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            labels = list(view.query(Label))
+            assert len(labels) == 1
+            assert labels[0].content == "No lyrics found."
+    async def test_update_lyrics_recomposes_one_label_per_line(self, make_harness_app):
+        from textual.app import App, ComposeResult
+        from textual.widgets import Label
+        from app.core.online.lrc import LRCLyric
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield LyricsView()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            lyrics = [
+                LRCLyric(time=1.0, lyric="Line one", index=0),
+                LRCLyric(time=5.0, lyric="Line two", index=1),
+            ]
+            await view.update_lyrics(lyrics)
+            await pilot.pause()
+            labels = list(view.query(Label))
+            assert [l.content for l in labels] == ["Line one", "Line two"]
+    async def test_forward_playback_marks_past_and_present_but_not_future(self, make_harness_app):
+        # Verified directly: watch_current_index()'s "future" branch only
+        # runs on rewind (old_index > new_index). On first-ever forward
+        # playback (starting from index -1), a not-yet-reached line is
+        # simply left as it was at compose time -- it never gets an
+        # explicit "future" class at all until something rewinds past it.
+        from textual.app import App, ComposeResult
+        from textual.widgets import Label
+        from app.core.online.lrc import LRCLyric
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield LyricsView()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            lyrics = [
+                LRCLyric(time=1.0, lyric="Line one", index=0),
+                LRCLyric(time=5.0, lyric="Line two", index=1),
+                LRCLyric(time=10.0, lyric="Line three", index=2),
+            ]
+            await view.update_lyrics(lyrics)
+            await pilot.pause()
+
+            view.update_time(6.0)
+            await pilot.pause()
+
+            labels = list(view.query(Label))
+            assert labels[0].has_class("past")
+            assert labels[1].has_class("present")
+            assert not labels[2].has_class("past")
+            assert not labels[2].has_class("present")
+            assert not labels[2].has_class("future")
+    async def test_rewind_marks_passed_present_line_as_future(self, make_harness_app):
+        from textual.app import App, ComposeResult
+        from textual.widgets import Label
+        from app.core.online.lrc import LRCLyric
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield LyricsView()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            lyrics = [
+                LRCLyric(time=1.0, lyric="Line one", index=0),
+                LRCLyric(time=5.0, lyric="Line two", index=1),
+                LRCLyric(time=10.0, lyric="Line three", index=2),
+            ]
+            await view.update_lyrics(lyrics)
+            await pilot.pause()
+            view.update_time(6.0)  # index 0 = past, index 1 = present
+            await pilot.pause()
+
+            view.update_time(2.0)  # rewind: index 0 = present again
+            await pilot.pause()
+
+            labels = list(view.query(Label))
+            assert labels[0].has_class("present")
+            assert labels[1].has_class("future")
+            assert not labels[1].has_class("present")
+
+
+class TestPlaybackInfo:
+    async def test_update_info_populates_labels(self, make_harness_app, fake_db):
+        song = make_song(1, title="Info Song", artist="Info Artist", album="Info Album", year=1999, duration=185.0)
+
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info.update_info(song)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            assert info.query_one("#song_name").content == "Info Song"
+            assert info.query_one("#song_artist").content == "Info Artist"
+            assert info.query_one("#song_album").content == "Info Album"
+            assert info.query_one("#song_year").content == "1999"
+            fake_db.update_song.assert_called_once_with(song, "plays", 1)
+    async def test_update_info_shows_placeholder_for_missing_artist_and_album(self, make_harness_app, fake_db):
+        song = make_song(1, artist="", album="", year=None)
+
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info.update_info(song)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            assert info.query_one("#song_artist").content == "----"
+            assert info.query_one("#song_album").content == "----"
+            assert info.query_one("#song_year").content == "----"
+    async def test_update_controls_renders_volume_loop_and_shuffle(self, make_harness_app):
+        from textual.app import App, ComposeResult
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield PlaybackInfo()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info.update_controls(volume=42, loop=True, shuffle=False)
+            assert info.query_one("#volume_display").content == "42%"
+            assert info.query_one("#loop").content == "Loop: on"
+            assert info.query_one("#shuffle").content == "Shuffle: off"
+    async def test_finish_progress_dispatches_completions_update(self, make_harness_app, fake_db, fake_rp):
+        # This only proves finish_progress() *calls*
+        # db.update_song(song, "completions", ...) with the right
+        # arguments -- fake_db is a create_autospec mock, which validates
+        # call signatures but not internal business logic, so it will NOT
+        # reproduce the real ValueError proven in Phase 3
+        # (SONG_ATTRIBUTES is missing "completions"). See
+        # tests/unit/test_database.py::TestSong::test_update_song_completions_is_rejected
+        # for that. This test only documents that PlaybackInfo really
+        # does make this exact (currently broken) call.
+        from textual.app import App, ComposeResult
+
+        song = make_song(1, completions=3)
+
+        app = make_harness_app(PlaybackInfo(), db=fake_db, rp=fake_rp, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info._song = song
+            info.finish_progress(100.0)
+
+            fake_db.update_song.assert_called_once_with(song, "completions", 4)

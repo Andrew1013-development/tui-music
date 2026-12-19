@@ -41,4 +41,4 @@ class MessageOrchestrator:
             pass
         if isinstance(message, AppReset):
             self.app.cf.reset_config()
-            self.app.db.purge_library()
+            self.app.db.purge_library(lambda: None)

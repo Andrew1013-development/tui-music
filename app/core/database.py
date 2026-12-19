@@ -1,5 +1,5 @@
 from os import walk
-from os.path import join, dirname, basename
+from os.path import join, dirname, basename, splitext
 from typing import Optional, Callable
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
@@ -25,12 +25,14 @@ class Database:
         self.schema_path = schema_path
         self._init_tables()
     # library operations
+    def _is_song(self, file: str) -> bool:
+        return splitext(file)[1][1:].lower() in self.SONG_EXTENSIONS
     async def scan_library(self, library_path: str) -> int:
         scan_cnt = 0
 
         for (_, _, files) in walk(library_path):
             for file in files:
-                if file.split(".")[1].lower() in self.SONG_EXTENSIONS:
+                if self._is_song(file):
                     scan_cnt += 1
             await asyncio.sleep(0)
         return scan_cnt
@@ -57,7 +59,7 @@ class Database:
 
         for (root, _, files) in walk(library_path): # ignore directories
             for file in files:
-                if file.split(".")[1].lower() in self.SONG_EXTENSIONS:
+                if self._is_song(file):
                     if path_callback:
                         path_callback(join(root, file))
                     self.add_song(Song.from_file(file, root))
@@ -74,7 +76,7 @@ class Database:
         
         for (root, _, files) in walk(library_path): # ignore directories
             for file in files:
-                if file.split(".")[1] in self.SONG_EXTENSIONS:
+                if self._is_song(file):
                     disk_files.add(join(root, file))
 
         orphans = disk_files - db_files

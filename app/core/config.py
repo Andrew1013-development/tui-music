@@ -42,9 +42,10 @@ class Configuration:
         self.color_scheme = 0
         self.theme = "textual-dark"
     def _create_config(self, config_path: str):
-        with open(config_path, "r+"):
-            pass
-        self.reset_config()
+        self._data = {s: {} for s in ("startup", "library", "playback", "online", "debug", "appearance")}
+        # shortcut: build info is hand-copied from utils/update_version.py's config, bump both together
+        self._data["build"] = {"version": "v0.0.1", "revision": 10, "number": 291, "flag": "A"}
+        self.reset_config() # setters fill every section and save() writes the file
     # startup settings
     @property
     def first_start(self) -> bool:

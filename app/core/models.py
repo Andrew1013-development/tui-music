@@ -1,10 +1,12 @@
 from dataclasses import dataclass, field, fields, asdict
 from os.path import join, splitext
+from pathlib import Path
 from typing import Optional, List, Dict, Any
 from logging import getLogger
 from mutagen.mp3 import MP3, HeaderNotFoundError
 from mutagen.flac import FLAC, FLACNoHeaderError
 from mutagen.id3._util import ID3NoHeaderError
+from mutagen import MutagenError
 
 from .helpers import process_frame, process_frame_2
 
@@ -65,7 +67,7 @@ class Song:
     @classmethod
     def from_file(cls, file: str, folder: str):
         path = join(folder, file)
-        extension = splitext(file)[1]
+        extension = splitext(file)[1].lower()
 
         title = file
         artist = album = album_artist = ""
@@ -92,6 +94,8 @@ class Song:
                     logger.info("file has no ID3 metadata")
                 except HeaderNotFoundError:
                     logger.info("file has no MPEG metadata")
+                except MutagenError as e: # corrupt or unreadable file: keep filename fallback
+                    logger.warning(f"cannot read {path}: {e}")
             case ".flac":
                 try:
                     f = FLAC(path)
@@ -105,10 +109,12 @@ class Song:
                         album_artist = process_frame_2(metadata.get("ALBUMARTIST", ""))
                         track_number = process_frame_2(metadata.get("TRACKNUMBER", 0))
                         year_val = process_frame_2(metadata.get("DATE", None))
-                        if year_val:
-                            year = int(year_val)
+                        if year_val and year_val[:4].isdigit(): # DATE may be "2020-05-01"
+                            year = int(year_val[:4])
                 except FLACNoHeaderError:
                     logger.info("file has no FLAC metadata")
+                except MutagenError as e: # corrupt or unreadable file: keep filename fallback
+                    logger.warning(f"cannot read {path}: {e}")
             case _:
                 print("unsupported file")
         return Song(

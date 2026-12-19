@@ -5,6 +5,9 @@ A music player, now in your terminal.
 1. [Features](#features)
 2. [Installation](#installation)
 3. [How to contribute](#how-to-contribute)
+4. [Versioning scheme](#versioning-scheme)
+5. [Roadmap](#roadmap)
+6. [Special thanks](#special-thanks)
 
 ## Features
 

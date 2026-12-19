@@ -54,6 +54,7 @@ class FileDetails(VerticalScroll):
         self.query_one("#sample_rate", Static).content = f"Sample rate: "
         self.query_one("#encoder", Static).content = f"Encoder: "
         self.query_one("#date_modified", Static).content = f"Date modified: {datetime.fromtimestamp(filepath.stat().st_mtime).strftime("%d/%m/%Y %I:%M %p")}"
-        self.query_one("#date_created", Static).content = f"Date created: {datetime.fromtimestamp(filepath.stat().st_birthtime).strftime("%d/%m/%Y %I:%M %p")}"
+        # shortcut: Linux has no st_birthtime, st_ctime there is last metadata change; use statx when Python exposes it
+        self.query_one("#date_created", Static).content = f"Date created: {datetime.fromtimestamp(getattr(filepath.stat(), "st_birthtime", filepath.stat().st_ctime)).strftime("%d/%m/%Y %I:%M %p")}"
         self.query_one("#date_added", Static).content = f"Date added: "
         self.query_one("#filepath", Static).content = f"File path: "

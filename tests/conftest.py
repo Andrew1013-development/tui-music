@@ -36,7 +36,7 @@ remember = true
 resume = true
 
 [library]
-path = "E:\\python\\testlibrary"
+path = "E:\\\\python\\\\testlibrary"
 update = 0
 
 [playback]

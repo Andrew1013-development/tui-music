@@ -1,9 +1,10 @@
 # Roadmap
+
 ## Near future - v1.0.0 (initial release)
 Revision 10 (work-in-progress):
-- [-] Online integrations
-    - [-] Discord Rich Presence
-    - [-] LRCLIB (lyrics)
+- [ ] Online integrations - in progress
+    - [ ] Discord Rich Presence - in progress
+    - [ ] LRCLIB (lyrics) - in progress
     - [ ] last.fm (scrobbling)
     - [ ] ListenBrainz (scrobbling)
     - [ ] MusicBrainz (metadata)
@@ -11,7 +12,7 @@ Revision 10 (work-in-progress):
 - [ ] Queues
 
 Revision 11:
-- [-] (UI) Loading screen
+- [ ] (UI) Loading screen - in progress
 - [ ] Search on albums, artists
 - [ ] Shuffling algorithms
 - [ ] Playlist export to M3U
@@ -20,14 +21,14 @@ Revision 11:
 Revision 12:
 - [ ] (Database) Migration to SQLAlchemy + Alembic
 - [ ] (Database) Proper support for async operations / threaded workers
-- [-] (UI) Modals
+- [ ] (UI) Modals - in progress
 - [ ] (UI) Design language
 
 Revision 13:
 - [ ] Metadata editor
 
 Revision 14:
-- [-] (UI) First setup section
+- [ ] (UI) First setup section - in progress
 - [ ] Unit testing
 - [ ] Songs download (yt-dlp + Spotify API)
 

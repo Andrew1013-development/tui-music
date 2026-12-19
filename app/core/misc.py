@@ -12,7 +12,7 @@ class suy:
     QUOTES = [
         "When clouds play hide and seek, sunshine always wins the game.",
         "When you feel lost, follow the giggle of the rainbow.",
-        "When the night gets quiet, stars being to whisper dreams."
+        "When the night gets quiet, stars being to whisper dreams.",
         "Work hard in silence / Let success be your noise",
         "Little by little, day by day, what's meant for you will find its way.",
         "What you can visualize in your mind you can hold in your hands.",

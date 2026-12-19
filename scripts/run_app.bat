@@ -1,0 +1,1 @@
+textual run main.py

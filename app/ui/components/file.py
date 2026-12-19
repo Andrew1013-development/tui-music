@@ -1,5 +1,5 @@
 import logging
-from os import listdrives
+import os
 from pathlib import Path
 from collections.abc import Iterable
 from textual import on
@@ -61,7 +61,7 @@ class FileBrowser(Vertical):
     # class attributes
     path: Path
     drives: list[str]
-    drive_idx: int
+    drive_idx: int = 0 # fallback when no drive matches, e.g. a UNC path
 
     def __init__(
             self, 
@@ -74,7 +74,7 @@ class FileBrowser(Vertical):
             self.path = path
         else:
             self.path = Path(path).resolve()
-        self.drives = listdrives()
+        self.drives = os.listdrives() if hasattr(os, "listdrives") else ["/"] # listdrives: Windows-only, 3.12+
         for idx, drv in enumerate(self.drives):
             if Path(drv).drive == self.path.drive:
                 self.drive_idx = idx
