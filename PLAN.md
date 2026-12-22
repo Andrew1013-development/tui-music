@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: proposed, 2026-12-19. Nothing here is implemented yet.
+Status: in progress. Phases 0 and 1 are done, and so are Phase 3 steps 1–2. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -52,6 +52,8 @@ These were verified by runs on 2026-12-19 (see the appendix):
 
 ### Phase 1: Fix the storage bugs the controller depends on
 
+**Status:** done on 2026-12-23. Steps 1–2 and the `@FINDING` markers were already done with the first-setup fixes. `finish_progress` still has no caller, so completions stay at 0 until Phase 5.
+
 1. Read extensions with `os.path.splitext(f)[1].lower()` in `scan_library`, `import_library` and `update_library`. Make `Song.from_file` match extensions case-insensitively.
 2. In `Song.from_file`, catch `mutagen.MutagenError` for corrupt or truncated files, so one bad file can't abort an import.
 3. Fix `get_all_playlists`: compute duration with `SUM(s.duration)`, not `SUM(s.id)`.
@@ -79,6 +81,8 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - A copy of the owner's `database.db` upgrades with its 173 songs, plays and playlists intact.
 
 ### Phase 3: One MainScreen, so refreshes reach the visible screen
+
+**Status:** steps 1–2 were done with the first-setup fixes (A8 in `docs/DEFECT_REPORT_FIRST_SETUP.md`). Step 3 is open.
 
 1. Make `TUIMusic.get_default_screen()` return a blank `Screen()`, so `MainScreen` is built only once, by `push_screen("main")`.
 2. Make `MessageOrchestrator` refresh through `self.app.get_screen("main")`, not `self.app.query_one`.

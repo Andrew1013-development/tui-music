@@ -66,18 +66,11 @@ class TestSong:
         song = db.get_song(song_id)
         with pytest.raises(ValueError):
             db.update_song(song, "not_a_real_column", 1)
-    def test_update_song_completions_is_rejected(self, db, sample_song):
-        # Real, currently-reachable bug: SONG_ATTRIBUTES omits "completions"
-        # even though it's a real column and a real Song field. This means
-        # PlaybackInfo.finish_progress() in ui/pages/songs.py --
-        #     self.app.db.update_song(self._song, "completions",
-        #                              self._song.completions + 1)
-        # -- raises ValueError every time it runs, uncaught. Asserted
-        # directly (not xfail) since it's reachable today, not speculative.
-        song_id = db.add_song(sample_song)
-        song = db.get_song(song_id)
-        with pytest.raises(ValueError):
-            db.update_song(song, "completions", song.completions + 1)
+    def test_update_song_persists_completions(self, db, sample_song):
+        # PlaybackInfo.finish_progress writes this key; it used to raise ValueError.
+        song = db.get_song(db.add_song(sample_song))
+        db.update_song(song, "completions", song.completions + 1)
+        assert db.get_song(song.id).completions == song.completions + 1
     def test_delete_song_by_filepath(self, db, sample_song):
         db.add_song(sample_song)
         db.delete_song("filepath", sample_song.filepath)
@@ -184,19 +177,6 @@ class TestPlaylist:
         db.add_song_to_playlist(song_id, pid)
         db.add_song_to_playlist(song_id, pid)  # duplicate; composite PK (song_id, playlist_id)
         assert len(db.get_songs_from_playlist(pid)) == 1
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "get_all_playlists()'s SQL computes duration as "
-            "COALESCE(SUM(s.id), 0) instead of SUM(s.duration) -- a "
-            "copy-paste mistake ('id' where 'duration' was meant. It "
-            "silently reports the sum of the playlist's song row IDs as "
-            "if it were a running time in seconds. get_playlist() "
-            "(singular) uses the correct SUM(s.duration) and is "
-            "unaffected -- only the list view is wrong. Remove this "
-            "xfail once get_all_playlists()'s query sums s.duration."
-        ),
-    )
     def test_get_all_playlists_reports_actual_duration(self, db, tmp_path):
         pid = db.add_playlist(Playlist(name="DurationCheck", description="", created=time()))
         id1 = db.add_song(make_song(tmp_path, "one.mp3", duration=100.0))

@@ -388,12 +388,8 @@ class TestPlaybackInfo:
         # This only proves finish_progress() *calls*
         # db.update_song(song, "completions", ...) with the right
         # arguments -- fake_db is a create_autospec mock, which validates
-        # call signatures but not internal business logic, so it will NOT
-        # reproduce the real ValueError proven in Phase 3
-        # (SONG_ATTRIBUTES is missing "completions"). See
-        # tests/unit/test_database.py::TestSong::test_update_song_completions_is_rejected
-        # for that. This test only documents that PlaybackInfo really
-        # does make this exact (currently broken) call.
+        # call signatures but not internal business logic. The real write is
+        # covered by test_database_claude.py::TestSong::test_update_song_persists_completions.
         from textual.app import App, ComposeResult
 
         song = make_song(1, completions=3)

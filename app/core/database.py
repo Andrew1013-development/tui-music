@@ -17,7 +17,7 @@ class Database:
     db_path: str
     schema_path: str
 
-    SONG_ATTRIBUTES = ["id", "title", "artist", "album_id", "track_number", "year", "plays", "duration", "filepath"]
+    SONG_ATTRIBUTES = ["id", "title", "artist", "album_id", "track_number", "year", "plays", "completions", "duration", "filepath"]
     SONG_EXTENSIONS = ["mp3", "flac", "aac", "wav"]
     PLAYLIST_ATTRIBUTES = ["id", "name", "description"]
 
@@ -332,7 +332,7 @@ class Database:
                 SELECT
                     pl.id, pl.name, pl.description, pl.created,
                     COUNT(stp.song_id) AS tracks,
-                    COALESCE(SUM(s.id), 0) AS duration
+                    COALESCE(SUM(s.duration), 0) AS duration
                 FROM playlists pl
                 LEFT JOIN song_to_playlist stp ON stp.playlist_id = pl.id
                 LEFT JOIN songs s ON s.id = stp.song_id
