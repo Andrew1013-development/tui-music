@@ -9,6 +9,7 @@ from textual.coordinate import Coordinate
 from textual.reactive import reactive
 
 from .songs import PlaybackInfo
+from ..components.song_table import SongTable
 from ...core.models import Album
 from ...core.helpers import hash_string_to_color, format_time, format_time_full
 
@@ -123,10 +124,10 @@ class AlbumsDetails(Vertical):
                 yield Label("0 songs", id="album_tracks")
                 yield Label(" • ")
                 yield Label("0 minutes 0 seconds", id="album_duration")
-        yield DataTable(id="album_songs")
+        yield SongTable(id="album_songs")
     def on_mount(self):
         album_songs = self.query_one("#album_songs", DataTable)
-        album_songs.add_columns(*self.HEADERS[0])
+        album_songs.add_columns(*[(name, name) for name in self.HEADERS[0]])
         album_songs.cursor_type = "row"
     def on_focus(self):
         self.query_one("#album_songs", DataTable).focus()
@@ -154,13 +155,14 @@ class AlbumsDetails(Vertical):
         self.query_one("#album_duration", Label).content = format_time_full(album.duration)
         self.query_one("#album_art", Static).content = bg_color
         self.query_one("#album_art", Static).styles.background = bg_color
-        album_songs = self.query_one("#album_songs", DataTable)
-        album_songs.clear()
-        for song in self.app.db.get_songs_from_album(album.id):
-            album_songs.add_row(
-                song.track_number if song.track_number != 0 else "",
-                song.title,
-                song.plays,
-                format_time(song.duration),
-                key=str(song.id)
-            )
+        album_songs = self.query_one("#album_songs", SongTable)
+        with album_songs.keep_cursor():
+            album_songs.clear()
+            for song in self.app.db.get_songs_from_album(album.id):
+                album_songs.add_row(
+                    song.track_number if song.track_number != 0 else "",
+                    song.title,
+                    song.plays,
+                    format_time(song.duration),
+                    key=str(song.id)
+                )

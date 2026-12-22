@@ -1,10 +1,13 @@
+import dataclasses
 import importlib
 import logging
 from unittest.mock import MagicMock
 
 import pytest
+from textual.widgets import OptionList
 
 from app.core.config import Configuration
+from app.core.models import Playlist
 from app.core.textual.messages import AppRestart, DatabaseUpdate
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
@@ -61,3 +64,82 @@ async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, 
         assert app.screen.query_one("#songs_view").row_count == 1
         assert app.cf.first_start is False
         assert Configuration("config.toml").first_start is False  # saved, so the next launch skips the wizard
+
+
+def add_songs(app, sample_song, titles):
+    return {t: app.db.add_song(dataclasses.replace(sample_song, title=t, filepath=f"/{t}.mp3", plays=0)) for t in titles}
+
+
+def highlighted(table):
+    return table.ordered_rows[table.cursor_row].key.value
+
+
+async def test_refresh_keeps_the_cursor_on_its_song(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    ids = add_songs(app, sample_song, [f"song {i:03}" for i in range(100)])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=80)
+        await pilot.pause()
+
+        # a counted play updates the row in place
+        app.db.increment_plays(ids["song 080"])
+        await app.mo.orchestrate(DatabaseUpdate("songs", song_id=ids["song 080"]))
+        assert highlighted(table) == str(ids["song 080"])
+        assert table.get_cell(str(ids["song 080"]), "Plays") == 1
+
+        # a rebuild that shifts the rows follows the song, and scrolls to it
+        add_songs(app, sample_song, ["a new first song"])
+        await app.mo.orchestrate(DatabaseUpdate("songs"))
+        await pilot.pause()
+        assert (table.cursor_row, highlighted(table)) == (81, str(ids["song 080"]))
+        assert table.scroll_y <= 81 < table.scroll_y + table.size.height
+
+        # the highlighted song is gone: back to the top
+        app.db.delete_song("id", ids["song 080"])
+        await app.mo.orchestrate(DatabaseUpdate("songs"))
+        assert table.cursor_row == 0
+
+
+async def test_search_after_a_counted_play_shows_the_new_count_and_starts_at_the_top(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    ids = add_songs(app, sample_song, ["alpha", "bravo", "bravo two"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=2)
+        app.db.increment_plays(ids["bravo"])
+        await app.mo.orchestrate(DatabaseUpdate("songs", song_id=ids["bravo"]))
+
+        table.search_query = "bravo"
+        await pilot.pause()
+        assert table.get_cell(str(ids["bravo"]), "Plays") == 1
+        assert table.cursor_row == 0
+
+
+async def test_playlist_refresh_reaches_the_sidebar_and_its_song_table(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    ids = add_songs(app, sample_song, ["one", "two", "three"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        first, second = (app.db.add_playlist(Playlist(name=n, description="", created=0)) for n in ("First", "Second"))
+        for playlist_id in (first, second):
+            for song_id in ids.values():
+                app.db.add_song_to_playlist(song_id, playlist_id)
+        await app.mo.orchestrate(DatabaseUpdate("playlists"))
+        await pilot.pause()
+        options = app.screen.query_one("#playlists_sidebar OptionList", OptionList)
+        assert [o.prompt for o in options.options] == ["First", "Second"]
+
+        details = app.screen.query_one("#playlists_details")
+        table = details.query_one("#playlist_songs")
+        details.update_playlist(app.db.get_playlist(first))
+        table.move_cursor(row=2)
+        app.db.increment_plays(ids["three"])
+        await app.mo.orchestrate(DatabaseUpdate("songs", song_id=ids["three"]))
+        assert table.get_cell(str(ids["three"]), "Plays") == 1
+        details.update_playlist(app.db.get_playlist(first))
+        assert table.cursor_row == 2  # same playlist: stay
+        details.update_playlist(app.db.get_playlist(second))
+        assert table.cursor_row == 0  # another playlist sharing the song: start at the top

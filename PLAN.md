@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0, 1 and 2 are done, and so are Phase 3 steps 1–2. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: in progress. Phases 0–3 are done. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -90,7 +90,12 @@ These were verified by runs on 2026-12-19 (see the appendix):
 
 ### Phase 3: One MainScreen, so refreshes reach the visible screen
 
-**Status:** steps 1–2 were done with the first-setup fixes (A8 in `docs/DEFECT_REPORT_FIRST_SETUP.md`). Step 3 is open.
+**Status:** done on 2026-12-23. Steps 1–2 came with the first-setup fixes (A8 in `docs/DEFECT_REPORT_FIRST_SETUP.md`). Notes on step 3:
+
+- The songs, album and playlist tables share `SongTable` (`app/ui/components/song_table.py`), which keeps the cursor and updates one row.
+- Typing in the search box still moves the cursor to the top, so Enter plays the best match. Opening a different playlist also starts at the top. If the highlighted song is gone after a refresh, the cursor goes to the top.
+- Nothing sends `DatabaseUpdate` with a `song_id` until Phase 4.
+- The playlist sidebar and the album grid still lose their highlight when they refresh.
 
 1. Make `TUIMusic.get_default_screen()` return a blank `Screen()`, so `MainScreen` is built only once, by `push_screen("main")`.
 2. Make `MessageOrchestrator` refresh through `self.app.get_screen("main")`, not `self.app.query_one`.

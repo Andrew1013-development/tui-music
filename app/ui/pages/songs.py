@@ -13,6 +13,7 @@ from textual.fuzzy import Matcher
 from textual.reactive import reactive
 from textual.content import Content
 
+from app.ui.components.song_table import SongTable
 from app.ui.modals import PropertiesModal, ContextMenu
 
 from app.core.models import Song
@@ -47,7 +48,7 @@ class SongsSearch(Input):
         super().__init__(**kwargs)
         self.placeholder = "Search for a song here..."
 
-class SongsView(DataTable):
+class SongsView(SongTable):
     HEADERS = (
         ("Title", 40), ("Artist", 25), ("Album", 25), ("Year", 4), ("Plays", 5), ("Duration", 8)
     )
@@ -63,7 +64,7 @@ class SongsView(DataTable):
     
     def on_mount(self) -> None:
         for name, width in self.HEADERS:
-            self.add_column(name, width=width)
+            self.add_column(name, width=width, key=name)
         self.cursor_type = "row"
         self.fixed_columns = 1
         self.songs = self.app.db.get_all_songs()
@@ -94,9 +95,16 @@ class SongsView(DataTable):
             )
         )
     def watch_songs(self):
-        self.update_view()
+        with self.keep_cursor():
+            self.update_view()
     def watch_search_query(self):
         self.update_view()
+    def update_song(self, song: Song):
+        # keep the snapshot in step, or the next search would bring back the old counts
+        for index, old in enumerate(self.songs):
+            if old.id == song.id:
+                self.songs[index] = song
+        super().update_song(song)
     def update_view(self):
         matcher = None
         results = []
