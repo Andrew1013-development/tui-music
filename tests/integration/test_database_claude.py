@@ -3,7 +3,7 @@ from time import time
 
 import pytest
 
-from app.core.database import Database
+from app.core.database import Database, DuplicatePlaylistError
 from app.core.models import Song, Album, Playlist
 
 
@@ -71,6 +71,15 @@ class TestSong:
         song = db.get_song(db.add_song(sample_song))
         db.update_song(song, "completions", song.completions + 1)
         assert db.get_song(song.id).completions == song.completions + 1
+    def test_increments_do_not_depend_on_the_loaded_song(self, db, sample_song):
+        song_id = db.add_song(sample_song)
+        assert [db.increment_plays(song_id), db.increment_plays(song_id)] == [11, 12]  # sample_song starts at 10
+        assert db.increment_completions(song_id) == 1
+        song = db.get_song(song_id)
+        assert (song.plays, song.completions) == (12, 1)
+    def test_increment_unknown_song_raises(self, db):
+        with pytest.raises(ValueError):
+            db.increment_plays(99)
     def test_delete_song_by_filepath(self, db, sample_song):
         db.add_song(sample_song)
         db.delete_song("filepath", sample_song.filepath)
@@ -143,24 +152,26 @@ class TestPlaylist:
         assert playlist.description == "chill vibes"
         assert playlist.tracks == 0
         assert playlist.duration == 0
-    def test_duplicate_playlist_name_returns_none(self, db):
-        first = db.add_playlist(Playlist(name="Dup", description="", created=time()))
-        second = db.add_playlist(Playlist(name="Dup", description="", created=time()))
-        assert first is not None
-        assert second is None
-    def test_update_playlist_persists(self, db):
+    def test_duplicate_playlist_name_raises(self, db):
+        db.add_playlist(Playlist(name="Dup", description="", created=time()))
+        with pytest.raises(DuplicatePlaylistError):
+            db.add_playlist(Playlist(name="Dup", description="", created=time()))
+        assert len(db.get_all_playlists()) == 1
+    def test_update_playlist_fields_persists_both(self, db):
         pid = db.add_playlist(Playlist(name="Old Name", description="old", created=time()))
-        playlist = db.get_playlist(pid)
-        db.update_playlist(playlist, "name", "New Name")
-        db.update_playlist(playlist, "description", "new desc")
+        db.update_playlist_fields(pid, "New Name", "new desc")
         reloaded = db.get_playlist(pid)
-        assert reloaded.name == "New Name"
-        assert reloaded.description == "new desc"
-    def test_update_playlist_invalid_key_raises(self, db):
-        pid = db.add_playlist(Playlist(name="X", description="", created=time()))
-        playlist = db.get_playlist(pid)
+        assert (reloaded.name, reloaded.description) == ("New Name", "new desc")
+    def test_renaming_to_a_taken_name_changes_neither_field(self, db):
+        db.add_playlist(Playlist(name="Taken", description="", created=time()))
+        pid = db.add_playlist(Playlist(name="Mine", description="old", created=time()))
+        with pytest.raises(DuplicatePlaylistError):
+            db.update_playlist_fields(pid, "Taken", "new desc")
+        reloaded = db.get_playlist(pid)
+        assert (reloaded.name, reloaded.description) == ("Mine", "old")
+    def test_update_playlist_fields_unknown_id_raises(self, db):
         with pytest.raises(ValueError):
-            db.update_playlist(playlist, "not_a_real_column", "value")
+            db.update_playlist_fields(99, "Name", "")
     def test_add_song_to_playlist_preserves_insertion_order(self, db, tmp_path):
         pid = db.add_playlist(Playlist(name="Ordered", description="", created=time()))
         id1 = db.add_song(make_song(tmp_path, "first.mp3", title="First"))

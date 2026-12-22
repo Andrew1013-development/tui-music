@@ -1,9 +1,10 @@
 from time import time
 
 from textual.coordinate import Coordinate
-from textual.widgets import OptionList, DataTable, Button
+from textual.widgets import OptionList, DataTable, Button, Input
 
 from app.ui.pages.playlists import PlaylistsPage, PlaylistsSidebar, PlaylistsDetails
+from app.core.database import DuplicatePlaylistError
 from app.ui.modals import PlaylistCreateModal, PlaylistEditModal
 from app.core.models import Playlist, Song
 from just_playback.playback import MiniaudioError
@@ -172,4 +173,34 @@ class TestPlaylistsDetails:
             assert app.screen is screen_before  # no screen was pushed
             assert not isinstance(app.screen, (PlaylistCreateModal, PlaylistEditModal))
             fake_db.delete_song.assert_not_called()
-            fake_db.update_playlist.assert_not_called()
+            fake_db.update_playlist_fields.assert_not_called()
+
+
+class TestPlaylistModalsDuplicateName:
+    async def test_create_stays_open_and_shows_the_error(self, make_harness_app, fake_db):
+        fake_db.add_playlist.side_effect = DuplicatePlaylistError("taken")
+        app = make_harness_app(PlaylistsPage(), db=fake_db)
+        async with app.run_test() as pilot:
+            await app.push_screen(PlaylistCreateModal())
+            app.screen.query_one("#playlist_name", Input).value = "Dup"
+            await pilot.pause()
+            app.screen.query_one("#create_button", Button).press()
+            await pilot.pause()
+            assert isinstance(app.screen, PlaylistCreateModal)
+            assert [(n.message, n.severity) for n in app._notifications] == [("taken", "error")]
+    async def test_edit_stays_open_then_saves_both_fields(self, make_harness_app, fake_db):
+        fake_db.update_playlist_fields.side_effect = [DuplicatePlaylistError("taken"), None]
+        app = make_harness_app(PlaylistsPage(), db=fake_db)
+        async with app.run_test() as pilot:
+            await app.push_screen(PlaylistEditModal(make_playlist(1)))
+            app.screen.query_one("#playlist_name", Input).value = "New"
+            app.screen.query_one("#playlist_description", Input).value = "desc"
+            await pilot.pause()
+            app.screen.query_one("#edit_button", Button).press()
+            await pilot.pause()
+            assert isinstance(app.screen, PlaylistEditModal)
+            await pilot.pause(0.3)  # Button ignores presses during its 0.2 s "-active" effect
+            app.screen.query_one("#edit_button", Button).press()
+            await pilot.pause()
+            assert not isinstance(app.screen, PlaylistEditModal)
+            fake_db.update_playlist_fields.assert_called_with(1, "New", "desc")

@@ -1,7 +1,5 @@
 import importlib
 import logging
-import shutil
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -11,13 +9,10 @@ from app.core.textual.messages import AppRestart, DatabaseUpdate
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
 
-REPO = Path(__file__).parents[2]
-
 
 @pytest.fixture
 def make_real_app(tmp_path, monkeypatch):
-    """The real TUIMusic, run in tmp_path: it opens database.db, schema.sql, config.toml and tuimusic.log in the cwd."""
-    shutil.copy(REPO / "schema.sql", tmp_path)
+    """The real TUIMusic, run in tmp_path: it opens database.db, config.toml and tuimusic.log in the cwd."""
     monkeypatch.chdir(tmp_path)
     root_handlers = logging.root.handlers[:]
     main = importlib.import_module("main")  # its basicConfig(force=True) swaps the root handlers

@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0 and 1 are done, and so are Phase 3 steps 1–2. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: in progress. Phases 0, 1 and 2 are done, and so are Phase 3 steps 1–2. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -63,6 +63,14 @@ These were verified by runs on 2026-12-19 (see the appendix):
 **Done when:** the suite is green, and `python -m pytest tests/formal -q -p no:cacheprovider` shows 5 passed.
 
 ### Phase 2: Migration runner (sqlite3, `PRAGMA user_version`)
+
+**Status:** done on 2026-12-23. Where it differs from the steps below:
+
+- `schema.sql` became `app/core/migrations/0001_baseline.sql`. `Database` finds the scripts next to its own file, so tests and helpers copy nothing.
+- `update_playlist_fields` replaced `update_playlist`, which had no other caller. The create and edit modals already show the duplicate-name error and stay open (part of Phase 4 step 4), because an uncaught error would crash the app.
+- `increment_plays` and `increment_completions` have no callers until Phase 4.
+- The runner only runs `.sql` scripts, with foreign keys on. Phase 6 needs a Python data step and a table rebuild, so it must extend the runner.
+- The owner's `database.db` now holds 932 songs, not 173. A copy went from version 0 to 1 with every row identical.
 
 1. Add `app/core/migrations/` with numbered scripts (`0001_baseline.sql`, ...) and a runner in `Database.__init__`, replacing `_init_tables`.
 2. `0001_baseline` is today's schema without the DROPs.

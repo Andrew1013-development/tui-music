@@ -67,8 +67,7 @@ class LibrarySync(RuleBasedStateMachine):
         self.tmp = tempfile.mkdtemp(prefix="tuimusic-formal-")
         self.lib = join(self.tmp, "library")
         os.makedirs(join(self.lib, "sub"))
-        shutil.copy("schema.sql", join(self.tmp, "schema.sql"))
-        self.db = Database(join(self.tmp, "database.db"), join(self.tmp, "schema.sql"))
+        self.db = Database(join(self.tmp, "database.db"))
         self.playlist_id = self.db.add_playlist(Playlist(name="verify", description="", created=0))
         self.plays = {}         # filepath -> plays we set through update_song
         self.in_playlist = set()  # filepaths we added to the playlist
@@ -180,7 +179,6 @@ def test_import_survives_corrupt_flac(tmp_path):
     lib.mkdir()
     (lib / "broken.flac").write_bytes(b"")
     (lib / "fine.wav").write_bytes(b"")
-    shutil.copy("schema.sql", tmp_path / "schema.sql")
-    db = Database(str(tmp_path / "database.db"), str(tmp_path / "schema.sql"))
+    db = Database(str(tmp_path / "database.db"))
     db.import_library(str(lib))
     assert {s.filepath for s in db.get_all_songs()} == disk_songs(str(lib))

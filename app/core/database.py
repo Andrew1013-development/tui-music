@@ -1,9 +1,10 @@
 from os import walk
 from os.path import join, dirname, basename, splitext
-from typing import Optional, Callable
+from pathlib import Path
+from typing import Optional, Callable, Iterator
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 import logging
 import asyncio
 
@@ -13,18 +14,23 @@ logger = logging.getLogger(__name__)
 # last change: added support for playlists
 __version__ = "v0.0.5"
 
+class UnsupportedDatabaseError(Exception):
+    """The database file predates the oldest schema that can be migrated."""
+
+class DuplicatePlaylistError(Exception):
+    """Another playlist already has this name."""
+
 class Database:
     db_path: str
-    schema_path: str
+    migrations_path: Path
 
     SONG_ATTRIBUTES = ["id", "title", "artist", "album_id", "track_number", "year", "plays", "completions", "duration", "filepath"]
     SONG_EXTENSIONS = ["mp3", "flac", "aac", "wav"]
-    PLAYLIST_ATTRIBUTES = ["id", "name", "description"]
 
-    def __init__(self, db_path: str = "database.db", schema_path: str = "schema.sql") -> None:
+    def __init__(self, db_path: str = "database.db", migrations_path: Path = Path(__file__).parent / "migrations") -> None:
         self.db_path = db_path
-        self.schema_path = schema_path
-        self._init_tables()
+        self.migrations_path = migrations_path
+        self._migrate()
     # library operations
     def _is_song(self, file: str) -> bool:
         return splitext(file)[1][1:].lower() in self.SONG_EXTENSIONS
@@ -225,6 +231,17 @@ class Database:
             except Exception as e:
                 logger.error(e)
                 conn.rollback()
+    def increment_plays(self, song_id: int) -> int:
+        return self._increment(song_id, "plays")
+    def increment_completions(self, song_id: int) -> int:
+        return self._increment(song_id, "completions")
+    def _increment(self, song_id: int, column: str) -> int:
+        """Add 1 in SQL, so a stale Song object can't lose a count. Returns the new value."""
+        with closing(self._get_connection()) as conn, conn:
+            rows = conn.execute(f"UPDATE songs SET {column} = {column} + 1 WHERE id = ? RETURNING {column}", (song_id,)).fetchall()
+            if not rows:
+                raise ValueError(f"no song with id {song_id}")
+            return rows[0][column]
     def delete_song(self, key: str, value: str | int | float):
         if key not in self.SONG_ATTRIBUTES:
             raise ValueError("invalid key")
@@ -378,25 +395,10 @@ class Database:
                 tracks=playlist_row["tracks"],
                 duration=playlist_row["duration"]
             )
-    def add_playlist(self, playlist: Playlist) -> Optional[int]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            try:
-                query = "INSERT INTO playlists (name, description, created) VALUES (:name, :description, :created)"
-
-                cursor.execute("BEGIN TRANSACTION")
-                cursor.execute(query, playlist.to_dict())
-                conn.commit()
-                playlist_id = cursor.lastrowid
-                return playlist_id
-            except IntegrityError:
-                logger.critical(f"Skipping duplicate playlist: {playlist.name}")
-                conn.rollback()
-                return None
-            except Exception as e:
-                logger.error(e)
-                conn.rollback()
-                return None
+    def add_playlist(self, playlist: Playlist) -> int:
+        with self._write_playlist(playlist.name) as conn:
+            query = "INSERT INTO playlists (name, description, created) VALUES (:name, :description, :created)"
+            return conn.execute(query, playlist.to_dict()).lastrowid
     def get_songs_from_playlist(self, playlist_id: int) -> list[Song]:
         song_list = []
         with self._get_connection() as conn:
@@ -446,18 +448,11 @@ class Database:
             except Exception as e:
                 logger.error(e)
                 conn.rollback()
-    def update_playlist(self, playlist: Playlist, key: str, value: str):
-        if key not in self.PLAYLIST_ATTRIBUTES:
-            raise ValueError(f"invalid key: {key}")
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            try:
-                query = f"UPDATE playlists SET {key} = ? WHERE id = ?"
-                cursor.execute(query, (value, playlist.id))
-                conn.commit()
-            except Exception as e:
-                logger.error(e)
-                conn.rollback()
+    def update_playlist_fields(self, playlist_id: int, name: str, description: str) -> None:
+        with self._write_playlist(name) as conn:
+            query = "UPDATE playlists SET name = ?, description = ? WHERE id = ?"
+            if conn.execute(query, (name, description, playlist_id)).rowcount == 0:
+                raise ValueError(f"no playlist with id {playlist_id}")
     # statistics functions
     @property
     def plays(self) -> int:
@@ -509,10 +504,42 @@ class Database:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.row_factory = Row
         return conn
-    def _init_tables(self) -> None:
-        schema = open(self.schema_path, "r").read()
-        with self._get_connection() as c:
-            c.executescript(schema)
+    @contextmanager
+    def _write_playlist(self, name: str) -> Iterator[Connection]:
+        """One transaction: commits on success, rolls back and raises on any error."""
+        try:
+            with closing(self._get_connection()) as conn, conn:
+                yield conn
+        except IntegrityError as e:
+            if e.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+                raise DuplicatePlaylistError(f'A playlist named "{name}" already exists.') from e
+            raise
+    def _migrate(self) -> None:
+        """Apply every numbered script newer than the file's PRAGMA user_version."""
+        with closing(self._get_connection()) as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            scripts = [(int(path.name[:4]), path) for path in sorted(self.migrations_path.glob("[0-9]*.sql"))]
+            pending = [(number, path) for number, path in scripts if number > version]
+            if not pending:
+                return
+            if conn.execute("SELECT 1 FROM sqlite_master").fetchone(): # nothing to back up in a new file
+                backup_path = f"{self.db_path}.bak-v{version}"
+                with closing(connect(backup_path)) as backup:
+                    conn.backup(backup)
+                columns = {row["name"] for row in conn.execute("PRAGMA table_info(songs)")}
+                if version == 0 and columns and not columns.issuperset(self.SONG_ATTRIBUTES):
+                    raise UnsupportedDatabaseError(
+                        f"{self.db_path} was made by an older TUIMusic and can't be upgraded. A copy is at {backup_path}. "
+                        f"Delete {self.db_path}, start TUIMusic again and re-import your library."
+                    )
+            for number, path in pending:
+                try:
+                    # one transaction per script, so a failure leaves the file at the previous version
+                    conn.executescript(f"BEGIN;\n{path.read_text(encoding="utf-8")}\nPRAGMA user_version = {number};\nCOMMIT;")
+                except Exception:
+                    conn.rollback()
+                    raise
+                logger.info(f"migrated {self.db_path} to version {number}")
     # TODO: rewrite this later
     def _purge_database(self) -> None:
         with self._get_connection() as conn:
@@ -541,7 +568,7 @@ def random_func(a, b, c):
     print(a, b, c)
 
 if __name__ == "__main__":
-    db = Database("database.db", "schema.sql")
+    db = Database()
     print(db._get_all_filepaths())
     db.update_library("E:\\python\\testlibrary", random_func)
     #db._purge_database()

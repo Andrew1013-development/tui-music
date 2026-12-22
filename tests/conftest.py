@@ -1,6 +1,5 @@
 import pytest
 from os.path import join
-from shutil import copy
 
 from app.core.database import Database
 from app.core.models import Song, Album, Playlist
@@ -8,9 +7,7 @@ from app.core.models import Song, Album, Playlist
 @pytest.fixture
 def db(tmp_path) -> Database:
     db_path = join(tmp_path, "database.db")
-    schema_path = join(tmp_path, "schema.sql")
-    copy("schema.sql", schema_path)
-    return Database(db_path=db_path, schema_path=schema_path)
+    return Database(db_path=db_path)
 
 @pytest.fixture
 def sample_song(tmp_path) -> Song:
