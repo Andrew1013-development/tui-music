@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0–3 and 5 are done. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: in progress. Phases 0–3, 5 and 6 are done. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -133,6 +133,14 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - A verify-tui-music journey on a real MP3 or FLAC longer than 30 s shows plays still 0 after selecting, then 1 after the threshold (`db.json`).
 
 ### Phase 6: Album identity (name and album artist)
+
+**Status:** done on 2026-12-23. Notes:
+
+- The runner can now follow a script with a Python data step in the same transaction. It turns foreign keys off for the table rebuild and checks every reference before committing.
+- A song also stays on its current album when its tags can't be read or name no album. Songs that had no album before stay without one.
+- An album artist tag with several names is kept as one artist, for example "BoyWithUke, Oliver Tree".
+- On a copy of the owner's `database.db`, 118 albums became 121, and every song, play and artist link was identical. The first launch re-reads all tags: 1 to 13 s for 748 songs, depending on the disk cache.
+- Rebuilt albums get new ids, so the album grid (sorted by id) changes order.
 
 1. Migration `0002_album_identity`: add `UNIQUE(name, artist_id)` to `albums`, rebuilding the table, because SQLite can't add that constraint in place.
 2. Data step, inside the same migration's transaction:

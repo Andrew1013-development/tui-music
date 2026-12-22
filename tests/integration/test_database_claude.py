@@ -128,6 +128,18 @@ class TestAlbum:
         song_id = db.add_song(song)
         assert db.get_all_albums() == []
         assert db.get_song(song_id).album == ""
+    def test_same_name_by_two_album_artists_is_two_albums(self, db, tmp_path):
+        for artist in ("Queen", "ABBA"):
+            db.add_song(make_song(tmp_path, f"{artist}.mp3", artist=artist, album="Greatest Hits", album_artist=artist))
+        assert {(a.name, a.artist) for a in db.get_all_albums()} == {("Greatest Hits", "Queen"), ("Greatest Hits", "ABBA")}
+    def test_compilation_is_one_album_under_its_album_artist(self, db, tmp_path):
+        for artist in ("Queen", "ABBA"):
+            db.add_song(make_song(tmp_path, f"{artist}.mp3", artist=artist, album="Hits 80", album_artist="Various Artists"))
+        assert [(a.name, a.artist) for a in db.get_all_albums()] == [("Hits 80", "Various Artists")]
+    def test_missing_album_artist_falls_back_to_the_first_artist(self, db, tmp_path):
+        db.add_song(make_song(tmp_path, "a.mp3", artist="Queen, David Bowie", album="Hot Space"))
+        db.add_song(make_song(tmp_path, "b.mp3", artist="Queen", album="Hot Space", album_artist="Queen"))
+        assert [(a.name, a.artist) for a in db.get_all_albums()] == [("Hot Space", "Queen")]
     def test_get_album_aggregates_tracks_and_duration(self, db, tmp_path):
         for i, dur in enumerate([100.0, 150.0, 50.0], start=1):
             db.add_song(make_song(tmp_path, f"t{i}.mp3", album="Compilation", track_number=i, duration=dur))

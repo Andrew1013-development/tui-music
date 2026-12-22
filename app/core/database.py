@@ -1,5 +1,5 @@
 from os import walk
-from os.path import join, dirname, basename, splitext
+from os.path import join, dirname, basename, exists, splitext
 from pathlib import Path
 from typing import Optional, Callable, Iterator
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
@@ -206,17 +206,16 @@ class Database:
         """Insert one song with its artists and album on the caller's cursor; the caller commits."""
         # handling artists
         artists = self._split_artists(song.artist)
-        main_artist_id = self._get_or_create_id(cursor, "artists", artists[0])
         # handling albums
         if song.album:
-            song.album_id = self._get_or_create_id(cursor, "albums", song.album, {"year": song.year, "artist_id": main_artist_id})
+            song.album_id = self._get_or_create_album(cursor, song)
         # handling songs
         cursor.execute(f"INSERT INTO songs (title, artist, album_id, track_number, year, plays, duration, filepath) " \
                   "VALUES (:title, :artist, :album_id, :track_number, :year, :plays, :duration, :filepath)", song.to_dict())
         song_id = cursor.lastrowid
         # linking artists to song
         for artist in artists:
-            artist_id = self._get_or_create_id(cursor, "artists", artist)
+            artist_id = self._get_or_create_artist(cursor, artist)
             cursor.execute("INSERT OR REPLACE INTO song_to_artist (song_id, artist_id) VALUES (?, ?)", (song_id, artist_id))
         return song_id
     def update_song(self, song: Song, key: str, value: str | int | float):
@@ -487,18 +486,19 @@ class Database:
     def _split_artists(self, artist_string: str) -> list[str]:
         artist_list = [a.strip() for a in artist_string.split(",")]
         return artist_list
-    def _get_or_create_id(self, cursor: Cursor, table: str, name: str, data: dict = {}) -> int | None:
-        row = cursor.execute(f"SELECT id FROM {table} where name = ?", (name,)).fetchone()
+    def _get_or_create_artist(self, cursor: Cursor, name: str) -> int:
+        row = cursor.execute("SELECT id FROM artists WHERE name = ?", (name,)).fetchone()
         if row:
             return row["id"]
-        keys = ["name"]
-        values = [name]
-        if data:
-            for k,v in data.items():
-                keys.append(k)
-                values.append(v)
-        cursor.execute(f"INSERT INTO {table} ({", ".join(keys)}) VALUES ({", ".join(["?"] * len(keys))})", values)
-        return cursor.lastrowid
+        return cursor.execute("INSERT INTO artists (name) VALUES (?)", (name,)).lastrowid
+    def _get_or_create_album(self, cursor: Cursor, song: Song) -> int:
+        """The album with this name and album artist. Without an album artist tag, the song's first artist is used."""
+        album_artist = (song.album_artist or "").strip() or self._split_artists(song.artist or "")[0]
+        artist_id = self._get_or_create_artist(cursor, album_artist)
+        row = cursor.execute("SELECT id FROM albums WHERE name = ? AND artist_id = ?", (song.album, artist_id)).fetchone()
+        if row:
+            return row["id"]
+        return cursor.execute("INSERT INTO albums (name, year, artist_id) VALUES (?, ?, ?)", (song.album, song.year, artist_id)).lastrowid
     def _get_connection(self) -> Connection:
         conn = connect(self.db_path)
         conn.execute("PRAGMA foreign_keys = ON")
@@ -515,7 +515,8 @@ class Database:
                 raise DuplicatePlaylistError(f'A playlist named "{name}" already exists.') from e
             raise
     def _migrate(self) -> None:
-        """Apply every numbered script newer than the file's PRAGMA user_version."""
+        """Apply every numbered script newer than the file's PRAGMA user_version, then its data step if it has one."""
+        data_steps = {2: self._rebuild_albums}
         with closing(self._get_connection()) as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             scripts = [(int(path.name[:4]), path) for path in sorted(self.migrations_path.glob("[0-9]*.sql"))]
@@ -532,14 +533,38 @@ class Database:
                         f"{self.db_path} was made by an older TUIMusic and can't be upgraded. A copy is at {backup_path}. "
                         f"Delete {self.db_path}, start TUIMusic again and re-import your library."
                     )
+            conn.execute("PRAGMA foreign_keys = OFF") # rebuilding a table drops it while others refer to it; checked below
             for number, path in pending:
                 try:
-                    # one transaction per script, so a failure leaves the file at the previous version
-                    conn.executescript(f"BEGIN;\n{path.read_text(encoding="utf-8")}\nPRAGMA user_version = {number};\nCOMMIT;")
+                    # one transaction per migration, so a failure leaves the file at the previous version
+                    conn.executescript(f"BEGIN;\n{path.read_text(encoding="utf-8")}")
+                    if number in data_steps:
+                        data_steps[number](conn.cursor())
+                    if conn.execute("PRAGMA foreign_key_check").fetchone():
+                        raise IntegrityError(f"migration {path.name} left broken references")
+                    conn.execute(f"PRAGMA user_version = {number}")
+                    conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
                 logger.info(f"migrated {self.db_path} to version {number}")
+    def _rebuild_albums(self, cursor: Cursor) -> None:
+        """Migration 2: put every song on the album its tags name. Song rows keep their id, counts and playlists."""
+        songs = cursor.execute("SELECT id, filepath FROM songs WHERE album_id IS NOT NULL").fetchall()
+        if songs:
+            print(f"Upgrading the albums of {len(songs)} songs. This happens once and can take a minute...")
+        for row in songs:
+            path = row["filepath"]
+            if not exists(path):
+                continue # e.g. an unplugged drive: keep the current album
+            try:
+                song = Song.from_file(basename(path), dirname(path))
+            except Exception as e: # one odd tag must not stop the app from starting
+                logger.warning(f"keeping the album of {path}: {e}")
+                continue
+            if song.album:
+                cursor.execute("UPDATE songs SET album_id = ? WHERE id = ?", (self._get_or_create_album(cursor, song), row["id"]))
+        cursor.execute("DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM songs WHERE album_id IS NOT NULL)")
     # TODO: rewrite this later
     def _purge_database(self) -> None:
         with self._get_connection() as conn:

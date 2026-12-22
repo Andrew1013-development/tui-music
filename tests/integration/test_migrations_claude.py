@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.core.database import Database, UnsupportedDatabaseError
+from app.core.models import Song
 
 MIGRATIONS = Path(__file__).parents[2] / "app" / "core" / "migrations"
 LATEST = max(int(p.name[:4]) for p in MIGRATIONS.glob("[0-9]*.sql"))
@@ -103,3 +104,89 @@ def test_failing_script_rolls_back_and_keeps_the_previous_version(tmp_path):
     Database(str(path), scripts)
     assert sql(path, "PRAGMA user_version") == [(LATEST + 1,)]
     assert (tmp_path / f"database.db.bak-v{LATEST}").exists()
+
+
+def make_version_1(tmp_path, tags):
+    """A version 1 file where every song sits on one "Greatest Hits" album, as the old name-only lookup left it.
+
+    :param tags: filename -> (album, album artist, artist), or None for a song whose file is missing"""
+    path = tmp_path / "database.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript((MIGRATIONS / "0001_baseline.sql").read_text(encoding="utf-8"))
+        conn.executescript("""
+            INSERT INTO artists (id, name) VALUES (1, 'Queen');
+            INSERT INTO albums (id, name, year, artist_id) VALUES (1, 'Greatest Hits', 1981, 1);
+            INSERT INTO playlists (id, name) VALUES (1, 'Mix');
+            PRAGMA user_version = 1;
+        """)
+        for number, (name, tag) in enumerate(tags.items(), 1):
+            if tag is not None:
+                (tmp_path / name).touch()
+            conn.execute("INSERT INTO songs (id, title, album_id, plays, completions, filepath) VALUES (?, ?, 1, ?, 1, ?)",
+                         (number * 10, name, number, str(tmp_path / name)))
+            conn.execute("INSERT INTO song_to_playlist VALUES (?, 1, ?)", (number * 10, number))
+            conn.execute("INSERT INTO song_to_artist VALUES (?, 1)", (number * 10,))
+        conn.commit()
+    return path
+
+
+@pytest.fixture
+def fake_tags(monkeypatch):
+    tags = {}
+    def from_file(file, folder):
+        if isinstance(tags[file], Exception):
+            raise tags[file]
+        album, album_artist, artist = tags[file]
+        return Song(title=file, artist=artist, album=album, album_artist=album_artist, track_number=0,
+                    plays=0, completions=0, duration=1.0, filepath=str(Path(folder) / file), year=1992)
+    monkeypatch.setattr("app.core.database.Song.from_file", from_file)
+    return tags
+
+
+def test_albums_split_by_album_artist_and_songs_keep_everything(tmp_path, fake_tags):
+    fake_tags.update({
+        "queen.mp3": ("Greatest Hits", "Queen", "Queen"),
+        "abba.mp3": ("Greatest Hits", "ABBA", "ABBA"),
+        "abba guest.mp3": ("Greatest Hits", "", "ABBA, Guest"),
+        "missing.mp3": None,
+        "odd tag.mp3": ValueError("bad date"),
+        "untagged.mp3": ("", "", ""),
+    })
+    path = make_version_1(tmp_path, fake_tags)
+    keep = "SELECT id, title, plays, completions, filepath FROM songs ORDER BY id"
+    before, playlist = sql(path, keep), sql(path, "SELECT * FROM song_to_playlist")
+
+    db = Database(str(path))
+
+    assert {(a.name, a.artist) for a in db.get_all_albums()} == {("Greatest Hits", "Queen"), ("Greatest Hits", "ABBA")}
+    assert {s.title: s.album_artist for s in db.get_all_songs()} == {
+        "queen.mp3": "Queen", "abba.mp3": "ABBA", "abba guest.mp3": "ABBA",
+        "missing.mp3": "Queen", "odd tag.mp3": "Queen", "untagged.mp3": "Queen",  # unreadable: stay put
+    }
+    assert sql(path, keep) == before
+    assert sql(path, "SELECT * FROM song_to_playlist") == playlist
+    assert sql(path, "PRAGMA foreign_key_check") == []
+    assert (tmp_path / "database.db.bak-v1").exists()
+    with pytest.raises(sqlite3.IntegrityError), closing(sqlite3.connect(path)) as conn:
+        conn.execute("INSERT INTO albums (name, artist_id) SELECT name, artist_id FROM albums")
+
+
+def test_album_left_without_songs_is_deleted(tmp_path, fake_tags):
+    fake_tags["a.mp3"] = ("Greatest Hits", "Various Artists", "Queen")
+    path = make_version_1(tmp_path, fake_tags)
+    Database(str(path))
+    assert sql(path, "SELECT al.name, ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id") == [("Greatest Hits", "Various Artists")]
+
+
+def test_failing_data_step_rolls_back_the_table_rebuild(tmp_path, fake_tags, monkeypatch):
+    fake_tags["a.mp3"] = ("Greatest Hits", "ABBA", "ABBA")
+    path = make_version_1(tmp_path, fake_tags)
+    before = sql(path, "SELECT * FROM albums"), sql(path, "SELECT * FROM songs"), sql(path, "SELECT sql FROM sqlite_master")
+    def fail(self, cursor, song):
+        cursor.execute("DELETE FROM songs")
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(Database, "_get_or_create_album", fail)
+    with pytest.raises(RuntimeError):
+        Database(str(path))
+    assert sql(path, "PRAGMA user_version") == [(1,)]
+    assert (sql(path, "SELECT * FROM albums"), sql(path, "SELECT * FROM songs"), sql(path, "SELECT sql FROM sqlite_master")) == before
