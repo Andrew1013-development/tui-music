@@ -1,6 +1,0 @@
-.settings-inline > Label {
-    height: 100%;
-    content-align-vertical: middle;
-}
-.settings-inline > Switch { padding: 0 1; }
-Rule { margin: 0; }

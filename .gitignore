@@ -1,4 +1,7 @@
-*.db
+database.db
 config.toml
-tuimusic.log
+*.log
 __pycache__/
+.pytest_cache/
+.claude/
+.hypothesis/
