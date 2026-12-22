@@ -1,14 +1,11 @@
-from just_playback.playback import MiniaudioError
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll, Grid, HorizontalGroup, VerticalGroup, Vertical
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Static, Label, DataTable
-from textual.coordinate import Coordinate
 from textual.reactive import reactive
 
-from .songs import PlaybackInfo
 from ..components.song_table import SongTable
 from ...core.models import Album
 from ...core.helpers import hash_string_to_color, format_time, format_time_full
@@ -131,16 +128,6 @@ class AlbumsDetails(Vertical):
         album_songs.cursor_type = "row"
     def on_focus(self):
         self.query_one("#album_songs", DataTable).focus()
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        song = self.app.db.get_song(event.row_key.value)
-        self.query_one("#album_songs", DataTable).update_cell_at(Coordinate(event.cursor_row, 2), song.plays + 1)
-        self.screen.query_one(PlaybackInfo).update_info(song)
-        self.app.rp.update(song)
-        try:
-            self.app.ap.play(song.filepath)
-        except MiniaudioError:
-            self.notify("This track could not be played.", title="Audio playback", severity="error")
-        self.screen.ui_timer.resume()
     def action_return(self):
         albums_switcher = self.screen.query_one("#albums_switcher", ContentSwitcher)
         albums_switcher.current = "albums_grid"

@@ -193,7 +193,7 @@ class TestAlbumsDetails:
             fake_ap.play.assert_called_once_with("/music/track.mp3")
             fake_rp.update.assert_called_once_with(song)
             assert app.screen.ui_timer.resume_calls == 1
-            assert table.get_cell_at(Coordinate(0, 2)) == 3  # plays + 1
+            assert table.get_cell_at(Coordinate(0, 2)) == 2  # selecting doesn't count a play
             info = app.screen.query_one(PlaybackInfo)
             assert info.query_one("#song_name").content == "Album Track"
     async def test_miniaudio_error_is_caught_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):

@@ -1,6 +1,7 @@
 import dataclasses
 import importlib
 import logging
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,6 +10,7 @@ from textual.widgets import OptionList
 from app.core.config import Configuration
 from app.core.models import Playlist
 from app.core.textual.messages import AppRestart, DatabaseUpdate
+from app.core.tracker import PlayCounted
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
 
@@ -20,7 +22,7 @@ def make_real_app(tmp_path, monkeypatch):
     root_handlers = logging.root.handlers[:]
     main = importlib.import_module("main")  # its basicConfig(force=True) swaps the root handlers
     monkeypatch.setattr(main, "AudioPlayback", MagicMock)  # no audio device
-    monkeypatch.setattr(main, "RichPresence", MagicMock)   # never touch Discord
+    monkeypatch.setattr(main, "RichPresence", lambda client_id: MagicMock())  # never touch Discord
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     def _make(first_start: bool):
         Configuration("config.toml").first_start = first_start
@@ -143,3 +145,46 @@ async def test_playlist_refresh_reaches_the_sidebar_and_its_song_table(make_real
         assert table.cursor_row == 2  # same playlist: stay
         details.update_playlist(app.db.get_playlist(second))
         assert table.cursor_row == 0  # another playlist sharing the song: start at the top
+
+
+async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0, plays=0, completions=0))
+
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+
+        async def counting_done():
+            # not every worker: the folder tree's loader never finishes
+            for worker in [w for w in app.workers if w.name == "count_event"]:
+                await worker.wait()
+
+        async def tick(now, position, playing=True, active=True):
+            clock.now, app.ap.current_time, app.ap.playing, app.ap.active = now, position, playing, active
+            main.track_playback()
+            await counting_done()
+            await pilot.pause()
+            song = app.db.get_song(song_id)
+            assert table.get_cell(str(song_id), "Plays") == song.plays
+            return song.plays, song.completions
+
+        app.ap.playing = app.ap.active = True
+        table.action_select_cursor()
+        await pilot.pause()
+        assert await tick(0, 0) == (0, 0)
+        assert await tick(49, 49) == (0, 0)
+        assert await tick(50, 50) == (1, 0)
+        assert await tick(100, 0, playing=False, active=False) == (1, 1)
+        assert await tick(200, 0, playing=False, active=False) == (1, 1)
+
+        # a song removed while it plays must not crash the app
+        main.tracker.start(song_id, 100.0)
+        app.db.delete_song("id", song_id)
+        main.count_event(PlayCounted(song_id))
+        await counting_done()
+        assert app.is_running

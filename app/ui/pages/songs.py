@@ -1,5 +1,4 @@
 from datetime import datetime
-from just_playback.playback import MiniaudioError
 from logging import getLogger
 
 from textual import on, work
@@ -68,24 +67,18 @@ class SongsView(SongTable):
         self.cursor_type = "row"
         self.fixed_columns = 1
         self.songs = self.app.db.get_all_songs()
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        song = self.app.db.get_song(event.row_key.value)
-        self.update_cell_at(Coordinate(event.cursor_row, 4), song.plays + 1)
-        self.screen.query_one(PlaybackInfo).update_info(song)
+    def play_song(self, song: Song):
+        super().play_song(song)
         self.update_lyrics(song)
-        self.app.rp.update(song)
-        try:
-            self.app.ap.play(song.filepath)
-        except MiniaudioError:
-            self.notify("This track could not be played.", title="Audio playback", severity="error")
-        self.screen.ui_timer.resume()
     def action_rewind(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(-self.app.cf.playback_interval)
+        self.screen.tracker.seeked(self.app.ap.current_time)
         self.screen.ui_timer.resume()
     def action_fast_forward(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(self.app.cf.playback_interval)
+        self.screen.tracker.seeked(self.app.ap.current_time)
         self.screen.ui_timer.resume()
     def action_menu(self):
         self.app.push_screen(
@@ -227,11 +220,6 @@ class PlaybackInfo(Vertical):
         self.query_one("#song_progress", ProgressBar).update(progress=progress)
         self.query_one("#song_playtime", Label).update(format_time(progress))
         self.app.rp.update(self._song, progress)
-    def finish_progress(self, total: float) -> None:
-        self.update_progress(total)
-        self.app.rp.update(self._song, total)
-        self.app.db.update_song(self._song, "completions", self._song.completions + 1)
-    @work(exclusive=True, thread=True)
     def update_info(self, song: Song) -> None:
         self._song = song
         self.query_one("#song_name", Label).update(song.title)
@@ -241,7 +229,6 @@ class PlaybackInfo(Vertical):
         self.query_one("#song_album", Label).update(song.album if song.album else "----")
         self.query_one("#song_year", Label).update(str(song.year) if song.year else "----")
         self.query_one("#song_progress", ProgressBar).update(progress=0.0, total=song.duration)
-        self.app.db.update_song(song, "plays", song.plays + 1)
     def update_controls(self, volume: int, loop: bool, shuffle: bool) -> None:
         self.query_one("#volume_display", Label).update(content=f"{volume}%")
         self.query_one("#loop", Label).update(content=f"Loop: {"on" if loop else "off"}")

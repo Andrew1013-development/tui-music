@@ -103,7 +103,7 @@ class LibrarySync(RuleBasedStateMachine):
         songs = sorted(self._db_songs().values(), key=lambda s: s.filepath)
         if songs:
             song = data.draw(st.sampled_from(songs))
-            self.db.update_song(song, "plays", song.plays + 1)  # what PlaybackInfo.update_info does
+            self.db.update_song(song, "plays", song.plays + 1)
             self.plays[song.filepath] = song.plays + 1
 
     @rule(data=st.data())

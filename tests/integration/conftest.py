@@ -9,6 +9,7 @@ from app.core.config import Configuration
 from app.core.database import Database
 from app.core.audio import AudioPlayback
 from app.core.online.presence import RichPresence
+from app.core.tracker import PlayTracker
 
 
 _CONFIG_TOML_TEMPLATE = """[startup]
@@ -107,8 +108,8 @@ class FakeTimer:
 
 class HarnessScreen(Screen):
     """Minimal stand-in for the real MainScreen. Provides exactly the
-    two things SongsView/AlbumsDetails/PlaylistsDetails reach into
-    `self.screen` for: a `ui_timer` and a `PlaybackInfo` sibling widget
+    things SongsView/AlbumsDetails/PlaylistsDetails reach into
+    `self.screen` for: a `ui_timer`, a `tracker` and a `PlaybackInfo` sibling widget
     -- without pulling in the entire real MainScreen (every tab, every
     page), which would blur this phase into Phase 6."""
     def __init__(self, *content_widgets: Widget, include_playback_info: bool = True):
@@ -122,6 +123,7 @@ class HarnessScreen(Screen):
             yield PlaybackInfo()
     def on_mount(self):
         self.ui_timer = FakeTimer()
+        self.tracker = PlayTracker()
 
 
 class HarnessApp(App):

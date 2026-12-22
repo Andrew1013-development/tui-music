@@ -125,7 +125,7 @@ class TestSongsViewRowSelection:
                 assert app.screen.ui_timer.resume_calls == 1
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
-    async def test_selecting_a_row_increments_the_displayed_play_count(self, make_harness_app, fake_db, fake_ap, fake_rp):
+    async def test_selecting_a_row_does_not_count_a_play(self, make_harness_app, fake_db, fake_ap, fake_rp):
         from textual.coordinate import Coordinate
         song = make_song(1, plays=7)
         fake_db.get_all_songs.return_value = [song]
@@ -142,7 +142,8 @@ class TestSongsViewRowSelection:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
-                assert view.get_cell_at(Coordinate(0, 4)) == 8  # plays + 1
+                assert view.get_cell_at(Coordinate(0, 4)) == 7
+                assert not fake_db.increment_plays.called and not fake_db.update_song.called
     async def test_miniaudio_error_is_caught_and_notified_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
@@ -356,7 +357,7 @@ class TestPlaybackInfo:
             assert info.query_one("#song_artist").content == "Info Artist"
             assert info.query_one("#song_album").content == "Info Album"
             assert info.query_one("#song_year").content == "1999"
-            fake_db.update_song.assert_called_once_with(song, "plays", 1)
+            assert not fake_db.update_song.called
     async def test_update_info_shows_placeholder_for_missing_artist_and_album(self, make_harness_app, fake_db):
         song = make_song(1, artist="", album="", year=None)
 
@@ -384,20 +385,3 @@ class TestPlaybackInfo:
             assert info.query_one("#volume_display").content == "42%"
             assert info.query_one("#loop").content == "Loop: on"
             assert info.query_one("#shuffle").content == "Shuffle: off"
-    async def test_finish_progress_dispatches_completions_update(self, make_harness_app, fake_db, fake_rp):
-        # This only proves finish_progress() *calls*
-        # db.update_song(song, "completions", ...) with the right
-        # arguments -- fake_db is a create_autospec mock, which validates
-        # call signatures but not internal business logic. The real write is
-        # covered by test_database_claude.py::TestSong::test_update_song_persists_completions.
-        from textual.app import App, ComposeResult
-
-        song = make_song(1, completions=3)
-
-        app = make_harness_app(PlaybackInfo(), db=fake_db, rp=fake_rp, include_playback_info=False)
-        async with app.run_test() as pilot:
-            info = app.query_one(PlaybackInfo)
-            info._song = song
-            info.finish_progress(100.0)
-
-            fake_db.update_song.assert_called_once_with(song, "completions", 4)

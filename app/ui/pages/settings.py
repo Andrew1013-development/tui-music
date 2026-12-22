@@ -158,6 +158,7 @@ class SettingsPage(VerticalScroll):
     @on(Button.Pressed, "#purge_button")
     def purge_library(self):
         self.notify("Purging library...", title="Library")
+        self.screen.tracker.stop() # song ids restart after a purge, so a later count could hit another song
         self.app.db.purge_library(self._post_purge_library)
     @on(Button.Pressed, "#reset-button")
     async def reset(self):

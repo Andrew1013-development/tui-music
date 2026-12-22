@@ -67,7 +67,7 @@ class TestSong:
         with pytest.raises(ValueError):
             db.update_song(song, "not_a_real_column", 1)
     def test_update_song_persists_completions(self, db, sample_song):
-        # PlaybackInfo.finish_progress writes this key; it used to raise ValueError.
+        # this key used to raise ValueError
         song = db.get_song(db.add_song(sample_song))
         db.update_song(song, "completions", song.completions + 1)
         assert db.get_song(song.id).completions == song.completions + 1
