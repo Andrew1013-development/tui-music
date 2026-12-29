@@ -17,7 +17,7 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
-from app.core.tracker import Completed, PlayCounted, PlayTracker
+from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker
 
 logger = logging.getLogger(__name__)
 
@@ -115,12 +115,15 @@ class MainScreen(Screen):
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
             self.count_event(event)
     @work(thread=True) # a library import can hold the database for seconds
-    def count_event(self, event: PlayCounted | Completed):
+    def count_event(self, event: PlayCounted | Completed | Listened):
         try:
-            if isinstance(event, PlayCounted):
-                self.app.library.record_play(event.song_id)
-            else:
-                self.app.library.record_completion(event.song_id)
+            match event:
+                case PlayCounted():
+                    self.app.library.record_play(event.song_id)
+                case Completed():
+                    self.app.library.record_completion(event.song_id)
+                case Listened():
+                    self.app.library.record_listening(event.song_id, event.seconds)
         except (ValueError, sqlite3.Error) as e: # the song was removed while playing, or the database is busy
             logger.warning(f"could not count {event}: {e}")
     def update_ui(self):

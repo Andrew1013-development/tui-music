@@ -1,7 +1,7 @@
 import pytest
 from hypothesis import given, strategies as st
 
-from app.core.tracker import Completed, PlayCounted, PlayTracker
+from app.core.tracker import SAVE_EVERY, Completed, Listened, PlayCounted, PlayTracker
 
 PLAY, DONE = PlayCounted(1), Completed(1)
 
@@ -11,15 +11,22 @@ class Player:
     def __init__(self, duration, known=True, loop=False):
         self.duration, self.loop = duration, loop
         self.now, self.position, self.playing, self.active = 100.0, 0.0, True, True
-        self.passes, self.listened = 1, 0.0
-        self.events = []
+        self.passes, self.listened, self.toggles = 1, 0.0, 0
+        self.events = []  # plays and completions
+        self.saved = []  # Listened events, kept apart so the counting tests stay exact
         self.tracker = PlayTracker()
         self.tracker.start(1, duration if known else 0.0)
         self.tick()
     def tick(self):
         new = self.tracker.tick(self.now, self.position, self.playing, self.active)
+        self.saved += [e for e in new if isinstance(e, Listened)]
+        new = [e for e in new if not isinstance(e, Listened)]
         self.events += new
         return new
+    def flush(self):
+        self.saved += self.tracker.flush()
+    def saved_seconds(self, song_id=1):
+        return sum(e.seconds for e in self.saved if e.song_id == song_id)
     def run(self, seconds, step=0.25):
         for _ in range(round(seconds / step)):
             self.now += step
@@ -41,6 +48,7 @@ class Player:
     def toggle(self):
         if self.active:
             self.playing = not self.playing
+            self.toggles += 1
 
 
 @pytest.mark.parametrize("duration, threshold", [(31, 15.5), (200, 100), (1000, 240)])
@@ -110,6 +118,47 @@ def test_stop_and_switching_songs_do_not_complete():
     assert player.run(100) == []
 
 
+def test_listening_is_saved_every_30_seconds():
+    player = Player(1000)
+    player.run(SAVE_EVERY - 0.25)
+    assert player.saved == []
+    player.run(0.25)
+    assert player.saved == [Listened(1, SAVE_EVERY)]
+    player.run(SAVE_EVERY)
+    assert player.saved_seconds() == 2 * SAVE_EVERY
+
+
+def test_listening_is_saved_when_a_pass_ends():
+    player = Player(100)
+    player.run(101)
+    assert player.saved_seconds() == pytest.approx(100, abs=0.25)  # the last tick sees the song stopped
+    player.flush()
+    assert player.saved_seconds() == pytest.approx(100, abs=0.25)  # nothing left over
+
+
+def test_pausing_and_seeking_add_no_listening_time():
+    player = Player(1000)
+    player.run(10)
+    player.toggle()
+    player.run(500)
+    player.toggle()
+    player.seek(300)
+    player.run(10)
+    player.flush()
+    assert player.saved_seconds() == pytest.approx(20, abs=0.25)
+
+
+def test_switching_songs_keeps_flushed_time_and_stop_drops_it():
+    player = Player(1000)
+    player.run(10)
+    player.flush()  # what SongTable.play_song does before the next song starts
+    player.tracker.start(2, 1000.0)
+    player.run(5)
+    player.tracker.stop()  # a purge: song ids are about to change
+    player.flush()
+    assert player.saved == [Listened(1, 10.0)]
+
+
 @given(
     duration=st.integers(min_value=1, max_value=600),
     known=st.booleans(),
@@ -124,6 +173,11 @@ def test_counts_never_exceed_passes_or_come_early(duration, known, loop, actions
     player = Player(duration, known, loop)
     for name, value in actions:
         getattr(player, name)(*([] if value is None else [value]))
+    player.flush()
+    saved = player.saved_seconds()
+    assert all(0 < e.seconds <= SAVE_EVERY for e in player.saved)
+    # each resume and each end can miss one tick of listening, never add to it
+    assert player.listened - 0.25 * (player.toggles + 1) - 1e-9 <= saved <= player.listened + 1e-9
     plays, completions = player.events.count(PLAY), player.events.count(DONE)
     assert plays <= player.passes
     assert completions == player.passes - 1 + (not player.active)

@@ -234,6 +234,13 @@ class Database:
         return self._increment(song_id, "plays")
     def increment_completions(self, song_id: int) -> int:
         return self._increment(song_id, "completions")
+    def add_listened(self, song_id: int, seconds: float) -> float:
+        """Add listening time in SQL, like the counters. Returns the song's new total in seconds."""
+        with closing(self._get_connection()) as conn, conn:
+            rows = conn.execute("UPDATE songs SET listened = listened + ? WHERE id = ? RETURNING listened", (seconds, song_id)).fetchall()
+            if not rows:
+                raise ValueError(f"no song with id {song_id}")
+            return rows[0]["listened"]
     def _increment(self, song_id: int, column: str) -> int:
         """Add 1 in SQL, so a stale Song object can't lose a count. Returns the new value."""
         with closing(self._get_connection()) as conn, conn:
@@ -465,6 +472,12 @@ class Database:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             return cursor.execute(query).fetchone()["completions"]
+    @property
+    def listened(self) -> float:
+        """Total listening time in seconds, over every song in the library."""
+        query = "SELECT COALESCE(SUM(listened), 0.0) AS listened FROM songs"
+        with closing(self._get_connection()) as conn:
+            return conn.execute(query).fetchone()["listened"]
     @property
     def library_count(self) -> int:
         query = "SELECT COALESCE(COUNT(id), 0) AS library_count FROM songs"

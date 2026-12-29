@@ -62,7 +62,7 @@ Release:
 - [x] Drop `CLAUDE.md`'s pointer to the deleted `scripts/run_app.*`.
 - [x] `.github/workflows/formal.yml` now runs only `tests/formal`, and its setup step is labelled "Python 3.14".
 - [x] The About page now reads library and Python versions at runtime, so they can't go stale.
-- [ ] Statistics shows "Listening time: ? hours".
+- [x] Statistics shows the real listening time. It is tracked per song from migration 0003 on; listening from before it is not known.
 - [ ] `CHANGELOG.md` has no entries.
 - [ ] `pylast` and `watchfiles` are required but not used yet.
 

@@ -34,6 +34,13 @@ class LibraryController:
         completions = self.app.db.increment_completions(song_id)
         self._refresh("songs", song_id)
         return completions
+    def record_listening(self, song_id: int, seconds: float) -> float:
+        """
+        Add listening time to a song. Posts no refresh: no table shows it, and Statistics reads it each time it is shown.
+
+        :raises ValueError: no song has this id
+        """
+        return self.app.db.add_listened(song_id, seconds)
     # playlists
     def create_playlist(self, name: str, description: str) -> int:
         """:raises DuplicatePlaylistError: another playlist has this name"""

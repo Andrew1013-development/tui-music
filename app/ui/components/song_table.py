@@ -11,6 +11,8 @@ class SongTable(DataTable):
     def on_data_table_row_selected(self, event: DataTable.RowSelected):
         self.play_song(self.app.db.get_song(event.row_key.value))
     def play_song(self, song: Song):
+        for event in self.screen.tracker.flush(): # the previous song's listening time since its last save
+            self.screen.count_event(event)
         self.screen.query_one("PlaybackInfo").update_info(song)
         self.app.rp.update(song)
         try:

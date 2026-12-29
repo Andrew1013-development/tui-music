@@ -43,6 +43,11 @@ class TestCounters:
         with pytest.raises(ValueError):
             controller.record_play(404)
         assert refreshes(controller) == []
+    def test_record_listening_adds_time_without_a_refresh(self, controller, db, sample_song):
+        song_id = add_song(db, sample_song)
+        assert controller.record_listening(song_id, 30.0) == 30.0
+        assert db.listened == 30.0
+        assert refreshes(controller) == []  # no table shows it; Statistics reads it when shown
 
 
 class TestPlaylists:

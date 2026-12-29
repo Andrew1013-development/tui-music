@@ -31,9 +31,11 @@ class TestStatisticsPage:
         fake_db.completions = 10
         fake_db.library_count = 7
         fake_db.library_duration = 754.0  # 12 minutes 34 seconds
+        fake_db.listened = 8108.4  # 2 hours 15 minutes 8 seconds
 
         app = make_harness_app(StatisticsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
+            assert app.query_one("#listen_time").content == "Listening time: 2 hours 15 minutes 8 seconds"
             assert app.query_one("#plays").content == "Total plays: 42 plays"
             assert app.query_one("#completions").content == "Total completions: 10 completions"
             assert app.query_one("#library_count").content == "Library size: 7 songs"
@@ -53,6 +55,7 @@ class TestStatisticsPage:
         fake_db.completions = 0
         fake_db.library_count = 0
         fake_db.library_duration = 0.0
+        fake_db.listened = 0.0
 
         app = make_harness_app(StatisticsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
@@ -66,6 +69,7 @@ class TestStatisticsPage:
         fake_db.completions = 0
         fake_db.library_count = 0
         fake_db.library_duration = 0.0
+        fake_db.listened = 0.0
 
         app = make_harness_app(StatisticsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
@@ -76,6 +80,7 @@ class TestStatisticsPage:
         fake_db.completions = 0
         fake_db.library_count = 0
         fake_db.library_duration = 0.0
+        fake_db.listened = 0.0
 
         app = make_harness_app(StatisticsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:

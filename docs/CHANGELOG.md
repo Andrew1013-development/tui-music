@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Database upgrades: schema changes ship as numbered migrations, and `database.db` is backed up to `database.db.bak-v<version>` before each upgrade.
+- Statistics shows your total listening time: wall-clock time spent playing, so pauses and seeks add nothing. It counts from this version on; earlier listening isn't known.
 
 ### Changed
 - A play counts once you have listened to half a song or 4 minutes of it, whichever comes first, instead of when you select it. Songs of 30 seconds or less count when they finish. Completions are counted too.
