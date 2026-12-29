@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from textual.app import App
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, RadioButton, RadioSet, Static
 
 from app.core.controller import LibraryController
 from app.ui.first_setup import FirstSetupScreen, SpinnerWithText, StatsCard
@@ -352,3 +352,121 @@ async def test_spinner_timer_runs_only_while_busy(tmp_path, real_cf, db, monkeyp
         await click(pilot, "#start-scan")
         await settle(app, pilot)
         assert spinner._timer is None  # import finished
+
+
+def seed_library(db, folder):
+    db.import_library(str(folder))  # what an earlier setup or a Settings import left behind
+
+
+async def test_existing_library_offers_keep_or_replace(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    seed_library(db, music_folder(tmp_path / "old", "a.wav"))
+    real_cf.library_path = str(music_folder(tmp_path / "new", "b.wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+
+        assert "already has 1 song" in text(screen, "#existing-note")
+        assert screen.query_one("#existing-library", RadioSet).display is True
+        assert screen.query_one("#keep-library", RadioButton).value is True
+        assert screen.query_one("#replace-library", RadioButton).value is False
+
+
+async def test_replace_leaves_only_the_new_folder(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    seed_library(db, music_folder(tmp_path / "A", "a1.wav"))
+    real_cf.library_path = str(music_folder(tmp_path / "B", "b1.wav", "b2.wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#replace-library")
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+
+        assert sorted(Path(s.filepath).name for s in db.get_all_songs()) == ["b1.wav", "b2.wav"]
+        assert text(screen, "#title") == "Imported 2 new songs."
+
+
+async def test_keep_adds_only_new_files(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    folder = music_folder(tmp_path / "lib", "a.wav")
+    seed_library(db, folder)
+    music_folder(folder, "b.wav")
+    real_cf.library_path = str(folder)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")  # Keep is selected
+        await settle(app, pilot)
+
+        assert sorted(Path(s.filepath).name for s in db.get_all_songs()) == ["a.wav", "b.wav"]
+        assert text(screen, "#title") == "Imported 1 new song."
+
+
+async def test_empty_library_hides_the_choice(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "lib", "a.wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+
+        assert screen.query_one("#existing-library", RadioSet).display is False
+        assert screen.query_one("#existing-note", Static).display is False
+
+
+async def test_choice_is_locked_while_importing(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    seed_library(db, music_folder(tmp_path / "A", "a1.wav"))
+    real_cf.library_path = str(music_folder(tmp_path / "B", "b1.wav"))
+    app = SetupApp(real_cf, db)
+    release = threading.Event()
+    real_import = app.library.import_library
+    def slow_import(*args, **kwargs):
+        release.wait(5)
+        return real_import(*args, **kwargs)
+    monkeypatch.setattr(app.library, "import_library", slow_import)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")
+        assert screen.query_one("#existing-library", RadioSet).disabled is True
+
+        release.set()
+        await settle(app, pilot)
+        assert screen.query_one("#existing-library", RadioSet).disabled is False
+
+
+async def test_empty_folder_after_an_import_says_the_library_keeps_its_songs(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    full, empty = music_folder(tmp_path / "full", "a.wav", "b.wav"), music_folder(tmp_path / "empty")
+    real_cf.library_path = str(full)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+
+        for _ in range(3):
+            await click(pilot, "#prev_button")
+        path_input = screen.query_one("#library-path", Input)
+        path_input.value = str(empty)
+        path_input.focus()
+        await pilot.press("enter")
+        for _ in range(3):
+            await click(pilot, "#next_button")
+        await settle(app, pilot)
+
+        assert "No music found" in text(screen, "#title")
+        assert "Your library keeps its 2 songs." in text(screen, "#title")
+        assert db.library_count == 2

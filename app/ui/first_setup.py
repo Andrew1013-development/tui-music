@@ -8,7 +8,7 @@ from textual.app import ComposeResult, RenderResult
 from textual.screen import Screen
 from textual.containers import Horizontal, Vertical, Grid
 from textual.widget import Widget
-from textual.widgets import ContentSwitcher, Static, Button, Footer, Label, ProgressBar, Input, DirectoryTree
+from textual.widgets import ContentSwitcher, Static, Button, Footer, Label, ProgressBar, Input, DirectoryTree, RadioButton, RadioSet
 from textual.binding import Binding
 from textual.timer import Timer
 from textual.reactive import reactive
@@ -306,7 +306,8 @@ class LibraryScanningPage(Page):
     _total_files: int = 0
     _path: str = ""
     _seen_cnt: int = 0
-    _imported: bool = False
+    _imported: bool = False # this wizard has imported a folder
+    _existing_songs: int = 0 # songs in the library when the wizard opened
     _scanned_path: str | None = None # the folder the count on screen is for
     _progress_timer: Timer | None = None
     importing: bool = False
@@ -318,7 +319,28 @@ class LibraryScanningPage(Page):
         yield ProgressBar(total=1)
         yield Static("? / ? files", id="file-counter")
         yield StatsCard()
+        yield Static("", id="existing-note")
+        with RadioSet(id="existing-library"):
+            yield RadioButton("Keep them and add new files", value=True, id="keep-library")
+            yield RadioButton("Replace them with this folder", id="replace-library")
         yield Button("Start scanning", id="start-scan", disabled=True) # enabled once the count is in
+    def on_mount(self) -> None:
+        self._existing_songs = self.app.db.count_library()[0]
+        shown = self._existing_songs > 0 # only a library that was there before setup needs the choice
+        self.query_one("#existing-note", Static).display = shown
+        self.query_one("#existing-library", RadioSet).display = shown
+        if shown:
+            self.query_one("#existing-note", Static).update(
+                f"Your library already has {self._songs(self._existing_songs)}. What should the import do with them?"
+            )
+    @staticmethod
+    def _songs(n: int) -> str:
+        return f"{n} song{'' if n == 1 else 's'}"
+    def _purge_first(self) -> bool:
+        """Replace empties the library first. Without an earlier library, a second import replaces this wizard's first."""
+        if self._existing_songs > 0:
+            return self.query_one("#replace-library", RadioButton).value
+        return self._imported
     def on_show(self) -> None:
         path = self.app.cf.library_path
         if path == self._scanned_path or self.importing:
@@ -343,8 +365,10 @@ class LibraryScanningPage(Page):
         self.query_one(ProgressBar).update(progress=0, total=total)
         self.query_one("#file-counter", Static).update(f"0 / {total} files")
         if total == 0:
+            kept = self.app.db.count_library()[0]
             self.query_one("#title", Static).update(
                 f"No music found in {escape(path)}. TUIMusic reads .mp3, .flac, .aac and .wav files."
+                + (f" Your library keeps its {self._songs(kept)}." if kept else "")
             )
             self.is_complete = True # setup can finish with an empty library
         else:
@@ -356,17 +380,18 @@ class LibraryScanningPage(Page):
         self.query_one("#title", Static).update("Importing your library to TUIMusic...")
         self.query_one("#start-scan", Button).disabled = True
         self.query_one(SpinnerWithText).start()
+        self.query_one("#existing-library", RadioSet).disabled = True
         self.importing = True
         self._seen_cnt = 0
         self.screen.refresh_nav()
         self._progress_timer = self.set_interval(0.1, self._show_progress)
         self.run_worker(
-            partial(self._import, self.app.cf.library_path, self._imported),
+            partial(self._import, self.app.cf.library_path, self._purge_first()),
             thread=True, exclusive=True, group="import", exit_on_error=False,
         )
     def _import(self, path: str, purge: bool) -> None:
         """Runs on a worker thread: the callbacks only store values, and the timer shows them."""
-        if purge: # a second import replaces the first, e.g. the user went back and picked another folder
+        if purge:
             self.app.library.purge_library()
         import_cnt = self.app.library.import_library(path, self._update_path, self._update_progress)
         self.app.call_from_thread(self._finish, import_cnt)
@@ -383,6 +408,7 @@ class LibraryScanningPage(Page):
         else:
             self._stop_progress()
             self.importing = False
+            self.query_one("#existing-library", RadioSet).disabled = False
             self.query_one("#title", Static).update(f"Import failed: {escape(str(error))}")
             self.query_one("#start-scan", Button).disabled = False # try again, or go back and pick another folder
         self.screen.refresh_nav()
@@ -400,6 +426,7 @@ class LibraryScanningPage(Page):
             self._progress_timer = None
     def _finish(self, import_cnt: int) -> None:
         self.importing = False
+        self.query_one("#existing-library", RadioSet).disabled = False
         self._imported = True
         self._stop_progress()
         self._show_progress()

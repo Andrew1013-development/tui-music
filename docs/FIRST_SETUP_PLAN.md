@@ -2,7 +2,7 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans to carry out this plan one milestone at a time. Steps use checkbox (`- [ ]`) syntax.
 
-Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1, M2 and M3 done**
+Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1 to M4 done**
 
 **Goal:** a new user, a returning user, and a user who pressed Reset can all get through first setup and land in a working app. Bad config, existing data, import errors and empty folders must not crash setup, mix two libraries or leave setup sounds and timers running.
 
@@ -154,7 +154,7 @@ These are inputs that no milestone's main tests cover and that a real user will 
 - A count that fails shows `Could not read <path>: <error>` and counts again the next time the page is shown. Paths and errors are escaped before they go into markup.
 - The four older tests that relied on scanning at mount, or on an empty folder blocking **Next**, now wait for the count or put a song in the folder.
 - Verified with `drive.py --first-start`: an empty folder finishes into an empty main screen with the note on the last page, and counting `C:\` keeps the spinner moving (3 different frames in 3 snapshots) while **Previous** and **Next** still work.
-- Left for M4: going back after an import and picking an empty folder keeps the songs from the first folder.
+- Left for M4: going back after an import and picking an empty folder keeps the songs from the first folder. (M4 now says so on the page.)
 
 **Files:** modify `app/ui/first_setup.py` (`LibraryScanningPage`, `LibrarySelectionPage`, `StatsCard`, `SpinnerWithText`) and `app/core/database.py` (`scan_library`, new `count_library`). Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_database_claude.py`.
 
@@ -184,6 +184,15 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** a manual `--first-start` run on a drive root keeps the spinner moving while it counts, and a run with an empty folder can be finished.
 
 ### M4: Setup over an existing library (S3; D2)
+
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- The count of songs is read when the scanning page mounts, which is when the wizard opens. A note above the choice reads "Your library already has N songs."
+- The choice is disabled while an import runs (`test_choice_is_locked_while_importing`).
+- An empty folder no longer hides songs that stay in the library: the page adds "Your library keeps its N songs." Nothing is purged without **Start scanning**.
+- `test_interrupted_import_commits_nothing` passed before the change. It pins the single transaction in `import_library`, since `KeyboardInterrupt` skips the per-file `except Exception`.
+- `test_keep_adds_only_new_files` also passed before the change, since import already skipped known paths. Keep is now a choice.
+- With Keep selected over an earlier library, a second import in the same wizard adds to the first instead of replacing it. Select Replace to start over.
+- Verified with `drive.py`: imported the 3 seed songs, quit on page 7, relaunched with `--reuse`, chose Replace with a 2-song folder B and finished. `MainScreen` and `db.json` hold only B's 2 songs, and `first_start = false`.
 
 **Files:** modify `app/ui/first_setup.py` (`LibraryScanningPage`). Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_database_claude.py`.
 

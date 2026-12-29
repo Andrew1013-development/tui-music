@@ -243,6 +243,20 @@ class TestLibrary:
         (tmp_path / "README").write_bytes(b"")
         (tmp_path / "01. Intro.mp3").write_bytes(b"")
         assert db.scan_library(str(tmp_path)) == 1
+    def test_interrupted_import_commits_nothing(self, db, tmp_path, monkeypatch):
+        for name in ("a.mp3", "b.mp3", "c.mp3"):
+            (tmp_path / name).write_bytes(b"")
+        real_insert, inserted = Database._insert_song, []
+        def insert(self, cursor, song):
+            if len(inserted) == 1:
+                raise KeyboardInterrupt  # the user quits mid-import
+            inserted.append(song)
+            return real_insert(self, cursor, song)
+        monkeypatch.setattr(Database, "_insert_song", insert)
+        with pytest.raises(KeyboardInterrupt):
+            db.import_library(str(tmp_path))
+        monkeypatch.undo()
+        assert db.get_all_songs() == []  # one transaction: nothing half-imported is left behind
     def test_count_library_counts_songs_and_what_they_link_to(self, db, sample_song):
         assert db.count_library() == (0, 0, 0)
         db.add_song(sample_song)
