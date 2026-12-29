@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from requests import get
 from re import search
 
-__version__ = "v0.0.3"
+__version__ = "v0.0.2"
 logger = logging.getLogger(__name__)
 
 API_URL = "https://lrclib.net/api/get"
