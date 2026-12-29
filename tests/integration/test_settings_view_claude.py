@@ -1,6 +1,6 @@
 import logging
 import threading
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
 from textual.widgets import Switch, Select, Input, RadioSet, RadioButton
@@ -28,6 +28,18 @@ class TestSettingsPageLoadsFromConfig:
 
 
 class TestSettingsPageSwitchesAndSelects:
+    async def test_rich_presence_switch_turns_discord_on_and_off_at_once(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.rich_presence = False
+        type(fake_ap).current_time = PropertyMock(return_value=12.5)  # mid-song
+        app = make_harness_app(SettingsPage(), db=fake_db, ap=fake_ap, rp=fake_rp, cf=real_cf)
+        async with app.run_test() as pilot:
+            switch = app.query_one("#rich_presence", Switch)
+            switch.toggle()
+            await pilot.pause()
+            switch.toggle()
+            await pilot.pause()
+            assert fake_rp.set_enabled.call_args_list == [call(True, 12.5), call(False, 12.5)]
+            assert real_cf.rich_presence is False
     async def test_toggling_a_switch_persists_to_config(self, make_harness_app, fake_db, real_cf):
         real_cf.remember = True
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)

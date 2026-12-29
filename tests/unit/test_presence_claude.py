@@ -24,12 +24,15 @@ class FakePresence:
 @pytest.fixture
 def make_rp():
     made = []
-    def _make(min_interval=0.0):
+    def _make(min_interval=0.0, enabled=True):
         fakes = []
-        rp = RichPresence("id", presence_factory=lambda cid: fakes.append(FakePresence(cid)) or fakes[-1], min_interval=min_interval)
+        rp = RichPresence("id", enabled=enabled, presence_factory=lambda cid: fakes.append(FakePresence(cid)) or fakes[-1], min_interval=min_interval)
+        rp.connections = fakes  # test-only handle: one FakePresence per time it connected
         made.append(rp)
-        wait_until(lambda: fakes)
-        return rp, fakes[0]
+        if enabled:
+            wait_until(lambda: fakes)
+            return rp, fakes[0]
+        return rp, None
     yield _make
     for rp in made:
         rp.shutdown()
@@ -121,3 +124,56 @@ def test_shutdown_closes_the_connection(make_rp):
     rp, fake = make_rp()
     rp.shutdown()
     assert fake.closed
+
+
+def test_disabled_never_connects_or_sends(make_rp, sample_song):
+    rp, _ = make_rp(enabled=False)
+    rp.update(sample_song)
+    rp.pause(3.0)
+    rp.resume(3.0)
+    rp.seek(5.0)
+    rp.stop()
+    time.sleep(0.2)
+    assert rp.connections == []
+    assert not rp.enabled
+
+
+def test_enabling_mid_song_shows_it_and_keeps_a_pause(make_rp, sample_song):
+    rp, _ = make_rp(enabled=False)
+    rp.update(sample_song)
+    rp.pause(6.0)
+    rp.set_enabled(True, 6.0)
+    wait_until(lambda: rp.connections and rp.connections[0].calls)
+    settle(rp.connections[0])
+    name, kwargs = rp.connections[0].calls[-1]
+    assert (name, kwargs["details"], kwargs["state"]) == ("update", "test title", "test artist (paused)")
+
+
+def test_disabling_clears_and_disconnects_even_inside_the_rate_limit(make_rp, sample_song):
+    rp, fake = make_rp(min_interval=10.0)  # the clear can't wait 10 s: it goes out before disconnecting
+    rp.update(sample_song)
+    wait_until(lambda: fake.calls)
+    rp.set_enabled(False)
+    wait_until(lambda: fake.closed)
+    assert [name for name, _ in fake.calls] == ["update", "clear"]
+    rp.update(sample_song)  # off now: sent nowhere
+    time.sleep(0.2)
+    assert len(fake.calls) == 2
+
+
+def test_it_can_be_turned_back_on(make_rp, sample_song):
+    rp, first = make_rp()
+    rp.set_enabled(False)
+    wait_until(lambda: first.closed)
+    rp.set_enabled(True)
+    rp.update(sample_song)
+    wait_until(lambda: len(rp.connections) == 2 and rp.connections[1].calls)
+    assert rp.connections[1].calls[0][1]["details"] == "test title"
+    assert first.calls == [("clear", {})]
+
+
+def test_setting_the_same_state_again_changes_nothing(make_rp):
+    rp, fake = make_rp()
+    rp.set_enabled(True)
+    time.sleep(0.2)
+    assert len(rp.connections) == 1 and not fake.closed

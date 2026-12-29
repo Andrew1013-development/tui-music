@@ -22,7 +22,7 @@ def make_real_app(tmp_path, monkeypatch):
     root_handlers = logging.root.handlers[:]
     main = importlib.import_module("main")  # its basicConfig(force=True) swaps the root handlers
     monkeypatch.setattr(main, "AudioPlayback", MagicMock)  # no audio device
-    monkeypatch.setattr(main, "RichPresence", lambda client_id: MagicMock())  # never touch Discord
+    monkeypatch.setattr(main, "RichPresence", lambda client_id, **kwargs: MagicMock())  # never touch Discord
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     def _make(first_start: bool):
         Configuration("config.toml").first_start = first_start
@@ -275,3 +275,22 @@ async def test_discord_presence_changes_only_on_pause_resume_loop_and_end(make_r
         app.ap.playing = False
         await tick(210, 0, active=False)  # the song ended
         assert app.rp.method_calls == [call.stop()]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_discord_presence_starts_only_when_the_setting_is_on(tmp_path, monkeypatch, enabled):
+    monkeypatch.chdir(tmp_path)
+    root_handlers = logging.root.handlers[:]
+    main = importlib.import_module("main")
+    monkeypatch.setattr(main, "AudioPlayback", MagicMock)
+    made = []
+    monkeypatch.setattr(main, "RichPresence", lambda client_id, **kwargs: made.append(kwargs) or MagicMock())
+    try:
+        cf = Configuration("config.toml")
+        cf.first_start, cf.rich_presence = False, enabled
+        main.TUIMusic()
+        assert made == [{"enabled": enabled}]
+    finally:
+        for h in logging.root.handlers:
+            h.close()
+        logging.root.handlers[:] = root_handlers

@@ -9,8 +9,8 @@ Status: `[x]` done · `[~]` partly done · `[ ]` not started
 Revision 10 (work-in-progress):
 - [x] (Database) Data layer rework, see `PLAN.md`: stdlib `sqlite3` migrations tracked with `PRAGMA user_version` (with backups), albums keyed by name and album artist, play counting by listening time (the last.fm rule), one `MainScreen`, and `LibraryController` owning every write. Done on 2026-12-29.
 - [~] Online integrations
-    - [~] Discord Rich Presence. Updates only on play, pause, resume, seek, loop and end, merged to at most one every 4 s. Left: it still runs when `rich_presence` is off (`DEFECT_REPORT.md` A4). Fix, 0.5.
-    - [~] LRCLIB (lyrics). Fetching and synced parsing work. Left: honour the `lrc` flag, add a request timeout, show plain lyrics, cache results and scroll to the current line. Fix, 1.5–2.5.
+    - [x] Discord Rich Presence. Connects only while `rich_presence` is on, and the Settings switch takes effect at once. Updates only on play, pause, resume, seek, loop and end, merged to at most one every 4 s.
+    - [~] LRCLIB (lyrics). Fetching and synced parsing work, and nothing is fetched while `lrc` is off. Left: add a request timeout, show plain lyrics, cache results and scroll to the current line. Fix, 1–2.
     - [ ] last.fm (scrobbling). Stub only. Scrobble on `PlayCounted` from `PlayTracker`, send now-playing, and keep an offline queue shared with ListenBrainz. The API key and secret are committed in `app/core/online/last_fm.py`. Rotate them and load them from outside the source. 3–5.
     - [ ] ListenBrainz (scrobbling). Stub only. Needs a user token and a submit call, reusing the last.fm queue. 1–1.5.
     - [ ] MusicBrainz (metadata). Stub only. Decide what it fetches (tags, AcoustID, cover art) before building it. Plan, then 3–5.

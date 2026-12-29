@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings' Update runs in the background, like Import, so the app stays responsive.
 
 ### Fixed
+- The Discord Rich Presence and LRCLIB switches in Settings are respected. With them off, nothing connects to Discord and nothing is sent to lrclib.net. Turning Rich Presence on or off takes effect at once; the lyrics switch applies from the next song.
 - Discord Rich Presence updates only when playback changes (a new song, pause, resume, seek, loop or end), at most once every 4 s, instead of about 60 times a second. A pause now shows as paused, and the progress bar follows seeks.
 - Playlist durations add up song lengths.
 - A new playlist shows in the sidebar at once, and edits and added songs show in the open playlist.

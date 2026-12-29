@@ -165,6 +165,7 @@ Tests that pinned these bugs (strict xfails, `pytest.raises`) now assert the fix
 - **Problem:** No code reads `cf.rich_presence` or `cf.lrc`. Every played song is sent to Discord and to lrclib.net even when the user turned these off. The Discord thread connects at startup no matter what.
 - **Fix:** Guard each `rp.update` and `LRC.get_lyrics` with the setting. Start `RichPresence` only when enabled.
 - **If we skip it:** The app shares what the user listens to against their explicit choice.
+- **Status:** ✅ Fixed on 2026-12-29. `RichPresence` connects to Discord only while `rich_presence` is on. The Settings switch takes effect at once: on mid-song shows the current song, off clears the activity and disconnects. With `lrc` off, nothing is sent to lrclib.net and the lyrics view says lyrics are off; `lrc` applies from the next song. In the real app, from the default config, a played song made no Discord connection and no lrclib.net request; turning the switches on made both.
 
 **A5. File-name parsing loses or deletes songs** (`app/core/database.py:L33, L58, L77`; `app/core/models.py:L69`)
 - **What this is:** Scan, import and update decide which files are audio by their extension.

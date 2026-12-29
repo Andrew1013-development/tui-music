@@ -169,7 +169,28 @@ class TestSongsViewRowSelection:
                 # the row-selection flow still completes past the failed play() call
                 assert app.screen.ui_timer.resume_calls == 1
 
-    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
+    async def test_lyrics_off_sends_nothing_to_lrclib_and_says_so(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = False
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="[00:01.00] Hello") as get_lyrics:
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                get_lyrics.assert_not_called()
+                lyrics_view = app.query_one(LyricsView)
+                assert lyrics_view.lyrics == []
+                assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
+    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
         # matches parse_lyrics's regex, so LyricsView legitimately ends up
         # with zero parsed lines -- this is the app's existing scoped-out
@@ -178,6 +199,7 @@ class TestSongsViewRowSelection:
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
 
+        real_cf.lrc = True
         with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="just plain text\nno timestamps here"):
             app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
             async with app.run_test() as pilot:
@@ -191,7 +213,8 @@ class TestSongsViewRowSelection:
 
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
-    async def test_row_selection_with_synced_lyrics_shows_each_timed_line(self, make_harness_app, fake_db, fake_ap, fake_rp):
+    async def test_row_selection_with_synced_lyrics_shows_each_timed_line(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = True
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song

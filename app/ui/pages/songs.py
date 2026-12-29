@@ -139,23 +139,31 @@ class SongsView(SongTable):
             )
     @work(exclusive=True, thread=True)
     def update_lyrics(self, song: Song):
+        lyrics_view = self.screen.query_one(LyricsView)
+        if not self.app.cf.lrc: # the user turned lyrics off: send nothing to lrclib.net
+            self.app.call_from_thread(lyrics_view.update_lyrics, [], LyricsView.OFF)
+            return
         parsed_lyrics = []
         try:
             raw_lyrics = LRC.get_lyrics(song.title, song.artist, song.album, song.duration)
             parsed_lyrics = LRC.parse_lyrics(raw_lyrics)
         except Exception as e:
             logger.debug(e)
-        self.app.call_from_thread(self.screen.query_one(LyricsView).update_lyrics, parsed_lyrics)
+        self.app.call_from_thread(lyrics_view.update_lyrics, parsed_lyrics)
         
 class LyricsView(VerticalScroll):
+    NOT_FOUND = "No lyrics found."
+    OFF = "Lyrics are off. Turn on LRCLIB in Settings to fetch them."
+
     current_index: reactive[int] = reactive(-1)
     lyrics: list[LRCLyric] = []
+    empty_message: str = NOT_FOUND
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
     def compose(self) -> ComposeResult:
         if len(self.lyrics) == 0:
-            yield Label("No lyrics found.")
+            yield Label(self.empty_message)
         else:
             for line in self.lyrics:
                 yield Label(line.lyric, classes="lyrics_label upcoming")
@@ -167,8 +175,9 @@ class LyricsView(VerticalScroll):
             active_index = line.index
         if self.current_index != active_index:
             self.current_index = active_index
-    async def update_lyrics(self, lyrics: list[LRCLyric]):
+    async def update_lyrics(self, lyrics: list[LRCLyric], empty_message: str = NOT_FOUND):
         self.lyrics = lyrics
+        self.empty_message = empty_message
         self.current_index = -1
         
         await self.recompose()

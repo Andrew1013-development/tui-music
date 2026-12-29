@@ -115,6 +115,7 @@ class SettingsPage(VerticalScroll):
                 self.app.cf.resume = event.value
             case "rich_presence":
                 self.app.cf.rich_presence = event.value
+                self.app.rp.set_enabled(event.value, self.app.ap.current_time) # shows the current song at once, or clears it
             case "lrc":
                 self.app.cf.lrc = event.value
             case "last_fm":

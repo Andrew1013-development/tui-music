@@ -33,18 +33,41 @@ class RichPresence:
     Call it on state changes only: a new song, pause, resume, seek and stop. Discord draws the progress bar
     from the start and end timestamps, so playback needs no further updates. A background thread sends the
     latest state at most once per MIN_INTERVAL, so a burst of changes (skipping through songs) can't flood Discord.
+
+    While disabled (the rich_presence setting is off), nothing connects to Discord and nothing is sent.
+    The state methods still track the song, so enabling it mid-song shows what is playing.
     """
-    def __init__(self, client_id: str, presence_factory: Callable[[str], Presence] = Presence, min_interval: float = MIN_INTERVAL):
+    _thread: Thread | None = None
+
+    def __init__(self, client_id: str, enabled: bool = True, presence_factory: Callable[[str], Presence] = Presence, min_interval: float = MIN_INTERVAL):
         self._id = client_id
         self._factory = presence_factory
         self._min_interval = min_interval
-        self._queue: Queue = Queue()
         self._song: Song | None = None
         self._paused = False
-
-        self._thread = Thread(target=self._worker, daemon=True)
-        self._thread.start()
-        logger.info("RPC thread started")
+        self._enabled = False
+        self.set_enabled(enabled)
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+    def set_enabled(self, enabled: bool, progress: float = 0.0) -> None:
+        """Connect to Discord and show the current song (at progress seconds), or clear the activity and disconnect."""
+        if enabled == self._enabled:
+            return
+        self._enabled = enabled
+        if enabled:
+            self._queue: Queue = Queue() # a fresh one: the last thread's stop must not reach this one
+            self._thread = Thread(target=self._worker, args=(self._queue,), daemon=True)
+            self._thread.start()
+            logger.info("RPC thread started")
+            if self._song is not None:
+                self._put(self._song, progress, paused=self._paused)
+        else:
+            # the clear goes before the stop, so the profile doesn't keep the last song;
+            # not joined, so the Settings switch never waits on Discord
+            self._queue.put(_Activity(None))
+            self._queue.put(_STOP)
+            self._thread = None
     # state changes, called from the app
     def update(self, song: Song, progress: float = 0.0):
         """A song started playing at progress seconds."""
@@ -65,14 +88,18 @@ class RichPresence:
     def stop(self):
         """Playback ended: clear the activity."""
         self._song = None
-        self._queue.put(_Activity(None))
+        if self._enabled:
+            self._queue.put(_Activity(None))
     def shutdown(self):
-        self._queue.put(_STOP)
-        self._thread.join(timeout=2.0)
+        if self._thread is not None:
+            self._queue.put(_STOP)
+            self._thread.join(timeout=2.0)
+            self._thread = None
     def _put(self, song: Song, progress: float, paused: bool):
-        self._queue.put(_Activity(song, progress, paused, time.time()))
+        if self._enabled:
+            self._queue.put(_Activity(song, progress, paused, time.time()))
     # background thread
-    def _worker(self):
+    def _worker(self, queue: Queue):
         rpc = self._factory(self._id)
         try:
             rpc.connect()
@@ -89,10 +116,12 @@ class RichPresence:
                 next_send = time.monotonic() + self._min_interval
             wait = 1.0 if pending is None else max(0.0, next_send - time.monotonic())
             try:
-                item = self._queue.get(timeout=wait)
+                item = queue.get(timeout=wait)
             except Empty:
                 continue
             if item is _STOP:
+                if pending is not None and pending.song is None:
+                    self._send(rpc, pending) # a clear waiting out the rate limit still goes out before disconnecting
                 break
             pending = item # only the latest state matters
 
