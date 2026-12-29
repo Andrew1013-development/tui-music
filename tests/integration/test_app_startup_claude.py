@@ -300,6 +300,26 @@ async def test_reset_shows_default_choices_in_setup_and_setup_choices_in_setting
         assert (saved.remember, saved.lrc, saved.resume) == (True, False, False)
 
 
+async def test_the_loaded_library_is_frozen_out_of_the_collectors_walk_and_again_after_an_import(make_real_app, sample_song, monkeypatch):
+    # a full collection walks every live object: with a big library, a freeze of 100 ms or more
+    frozen = []
+    def record():
+        main = app.get_screen("main")
+        frozen.append((main.query_one("#songs_view").row_count, len(main.query("AlbumsWidget"))))
+    monkeypatch.setattr("app.ui.main.freeze_long_lived", record)
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause(0.5)  # SETTLE_DELAY after the last build
+        assert frozen == [(1, 1)]  # once, with the songs and albums built
+
+        app.db.add_song(dataclasses.replace(sample_song, title="Second", album="Another", filepath="/second.mp3"))
+        await app.mo.orchestrate(DatabaseUpdate("all"))  # what an import posts
+        await pilot.pause(0.5)
+        assert frozen == [(1, 1), (2, 2)]  # once more, after the albums grid's rebuild
+
+
 def add_songs(app, sample_song, titles):
     return {t: app.db.add_song(dataclasses.replace(sample_song, title=t, filepath=f"/{t}.mp3", plays=0)) for t in titles}
 

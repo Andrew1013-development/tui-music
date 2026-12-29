@@ -35,6 +35,7 @@ class MessageOrchestrator:
                     main.query_one("#songs_view").songs = self.app.db.get_all_songs()
                     main.query_one("#albums_grid").albums = self.app.db.get_all_albums()
                     main.query_one("#playlists_sidebar").playlists = self.app.db.get_all_playlists()
+                    main.settle() # an import replaced most of what was frozen
         if isinstance(message, AppStart):
             self.app.pop_screen()
             if self.app.cf.first_start:

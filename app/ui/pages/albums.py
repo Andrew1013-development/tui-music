@@ -46,6 +46,7 @@ class AlbumsGrid(Grid):
     async def watch_albums(self):
         self.current_index = 0
         await self.recompose()
+        self.screen.settle() # thousands of new widgets
     def action_navigate(self, dx: int, dy: int):
         self.current_index += dx + dy * self.GRID_SIZE
         if dy:

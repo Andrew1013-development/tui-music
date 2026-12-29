@@ -1,3 +1,4 @@
+import gc
 import logging
 
 from mutagen.id3._frames import TextFrame, NumericPartTextFrame, TimeStampTextFrame
@@ -120,6 +121,14 @@ def apply_log_level(level) -> None:
         logging.getLogger().setLevel(level)
     except (TypeError, ValueError):
         logging.getLogger(__name__).warning(f"ignoring logging level {level!r}: not a log level")
+
+def freeze_long_lived() -> None:
+    """Take everything alive now out of the cyclic garbage collector's walk. A full collection walks every tracked
+    object, and a big library's songs, rows and widgets are hundreds of thousands of them: a freeze of 100 ms or more.
+    Unfreezing first lets this call's collection free what the last call froze and has since become garbage."""
+    gc.unfreeze()
+    gc.collect()
+    gc.freeze()
 
 if __name__ == "__main__":
     pass

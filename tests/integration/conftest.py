@@ -131,6 +131,8 @@ class HarnessScreen(Screen):
     def on_mount(self):
         self.ui_timer = FakeTimer()
         self.tracker = PlayTracker()
+    def settle(self):
+        """MainScreen freezes the library out of the garbage collector's walk here; a harness has nothing to freeze."""
 
 
 class HarnessApp(App):

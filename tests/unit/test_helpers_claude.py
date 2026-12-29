@@ -1,5 +1,8 @@
+import gc
+import weakref
+
 import pytest
-from app.core.helpers import format_time, format_time_full, format_storage_size, hash_string_to_color
+from app.core.helpers import format_time, format_time_full, format_storage_size, freeze_long_lived, hash_string_to_color
 
 class TestFormatTime:
     @pytest.mark.parametrize(
@@ -102,3 +105,34 @@ class TestHashStringToColor:
     def test_empty_string_does_not_raise(self):
         res = hash_string_to_color("")
         assert res.startswith("#") and len(res) == 7
+
+
+class _Node:
+    """Refers to itself, so only the cyclic garbage collector can free it."""
+    def __init__(self):
+        self.me = self
+
+
+class TestFreezeLongLived:
+    def test_frees_garbage_first_then_freezes_what_is_alive(self):
+        alive, dead = _Node(), _Node()
+        gone = weakref.ref(dead)
+        del dead
+        try:
+            freeze_long_lived()
+            assert gone() is None  # collected, not frozen with the rest
+            assert gc.get_freeze_count() > 0
+        finally:
+            gc.unfreeze()
+    def test_the_next_call_frees_what_the_last_one_froze(self):
+        node = _Node()
+        gone = weakref.ref(node)
+        try:
+            freeze_long_lived()
+            del node
+            gc.collect()
+            assert gone() is not None  # frozen: an ordinary collection no longer sees it
+            freeze_long_lived()
+            assert gone() is None
+        finally:
+            gc.unfreeze()

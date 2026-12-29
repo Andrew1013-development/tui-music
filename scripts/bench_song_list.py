@@ -146,6 +146,11 @@ async def run():
         main = app.screen
         table = main.query_one("#songs_view", DataTable)
         await pilot.pause(0.5)
+        if hasattr(main, "settle"):  # wait for the app's own startup freeze (MainScreen.settle), or it lands in a measurement
+            for _ in range(100):
+                if gc.get_freeze_count():
+                    break
+                await pilot.pause(0.05)
         results["rows"] = table.row_count
         results["widgets on screen"] = str(len(list(main.walk_children(with_self=False))))
         if "gc-freeze" in args.patch:  # move everything alive after startup out of the collector's reach
@@ -172,7 +177,7 @@ async def run():
                 main.action_toggle_play()
                 await pilot.pause(0.3)
             lags.clear(); probe_state["on"] = True; probe_state["last"] = None
-            OUT["bytes"] = OUT["writes"] = 0; OUT["ms"] = 0.0
+            OUT["bytes"] = OUT["writes"] = 0; OUT["ms"] = 0.0; GC["pauses"].clear()
             prof = cProfile.Profile() if args.profile == name else None
             if prof: prof.enable()
             t0 = time.perf_counter()

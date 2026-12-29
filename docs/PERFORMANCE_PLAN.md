@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0 and 1 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–2 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -112,6 +112,8 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
 - Alternative or addition: raise the generation-2 threshold (`gc.set_threshold`) so full collections are rarer.
 - Risk: frozen objects that later become garbage are only freed after `gc.unfreeze()`. With freezes only at those points, the leak is bounded by one library's worth of rows. Check memory before and after a few imports.
 - Expect: GC stalls under 20 ms at 5,000 and 10,000 songs.
+- Done 2026-12-30. `helpers.freeze_long_lived()` runs `gc.unfreeze()`, `gc.collect()`, `gc.freeze()`. Unfreezing first means each call frees what the previous one froze and has since become garbage. `MainScreen.settle()` runs it once building has gone quiet for `SETTLE_DELAY` (0.3 s). It is asked for on startup, after an `"all"` refresh, and after the albums grid rebuilds, and asks that close together share one collection. It counts asks instead of stopping the earlier timer, because a timer stopped after the loop was blocked past its due time still fired. Memory over six import-style refreshes at 2,000 songs: 101 MB at start, then 108, 110 and a flat 110.9 MB. The benchmark now waits for that startup freeze before measuring, and clears its GC pause list at the start of each scroll.
+- Not met: GC pauses are 46–134 ms, not under 20. With the library frozen, what the collector still walks is what the app makes after the freeze. Much of that is per widget: every widget's message loop makes new coroutines and futures as it wakes. Phase 3 cuts the widget count.
 
 ### Phase 3: lazy Albums grid (medium)
 
@@ -149,6 +151,16 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 |---|---|---|---|---|---|
 | Baseline | `af3c8c8` | — | 106 ms / 433 ms / 818 ms | 225 ms / 1,493 ms / 3,584 ms | — / 60 / 54 |
 | Baseline after merging `main` | `358e1cc` | 74 ms / 224 ms / 300 ms | 119 ms / 485 ms / 680 ms | 155 ms / 740 ms / 1,290 ms | 60 / 55 / 55 |
-| 1: playback bar | Phase 1 commit | 78 ms / 340 ms / 330 ms | 134 ms / 396 ms / 639 ms | 153 ms / 967 ms / 1,234 ms | 3.3 / 4.0 / 4.7 |
+| 1: playback bar | `f2ecb8a` | 78 ms / 340 ms / 330 ms | 134 ms / 396 ms / 639 ms | 153 ms / 967 ms / 1,234 ms | 3.3 / 4.0 / 4.7 |
 
 - Phase 1: playing with no input now sends 1.0–1.6 KiB/s instead of about 33. The stalls didn't change: they are garbage-collector pauses (Phase 2). The search columns moved because a generation-2 collection now lands inside the search keystroke in every run. With the collector frozen (`--patch gc-freeze`), 5 runs of each alternating at 2,000 songs: search 302 → 294 ms, clear 444 → 388 ms. So Phase 1 doesn't slow searching.
+- Phase 2 was measured while other apps kept the CPU 25–35% busy, so every timing ran 2–3 times the rows above, and the worst stalls stopped being comparable. Phase 1 and Phase 2 alternated, 3 runs each, with the same benchmark script:
+
+| Phase 1 → Phase 2 | 2,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Worst garbage-collector pause | 245 → 54 ms | 284 → 46 ms | 461 → 134 ms |
+| Down key held, worst stall | 256 → 117 ms | 102 → 87 ms | 281 → 169 ms |
+| Worst scrolling stall | 299 → 311 ms | 375 → 445 ms | 345 → 379 ms |
+| Search / clear | 839 / 1,261 → 1,020 / 1,366 ms | 1,781 / 2,711 → 1,590 / 3,084 ms | 1,204 / 2,617 → 1,526 / 2,449 ms |
+
+  The worst scrolling stalls didn't improve. A sampler that recorded the main thread's stack during each stall over 40 ms found the event loop waiting in the Windows poll (Textual's timers sleep in a thread pool on Windows), rendering, or recomputing the compositor's full map, as well as collector pauses.

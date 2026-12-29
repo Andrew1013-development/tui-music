@@ -1,5 +1,6 @@
 import logging
 import sqlite3
+from functools import partial
 from time import monotonic
 
 from textual import work
@@ -17,6 +18,7 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
+from app.core.helpers import freeze_long_lived
 from app.core.models import Song
 from app.core.shuffle import Shuffler
 from app.core.textual.messages import AppExit
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = 1 / 10 # the playback bar and synced lyrics; PlaybackInfo redraws only what moved
 TRACK_INTERVAL = 1 / 4
+SETTLE_DELAY = 0.3 # seconds without a new widget build before the library is frozen out of the garbage collector's walk
 
 class MainScreen(Screen):
     BINDINGS = [
@@ -77,6 +80,16 @@ class MainScreen(Screen):
         self.set_interval(TRACK_INTERVAL, self.track_playback) # ui_timer pauses during seeks, so it can't drive this
         self.query_one(PlaybackInfo).update_controls(self.app.cf.volume, self.app.cf.loop, self.app.cf.shuffle)
         self.call_after_refresh(self.restore_session) # once the songs table has its rows
+        self.settle()
+    _settle_asks = 0
+    def settle(self):
+        """Take the library out of the garbage collector's walk once building has gone quiet: on startup, after an import
+        and after the albums grid rebuilds. Asks made within SETTLE_DELAY of each other share one collection."""
+        self._settle_asks += 1
+        self.set_timer(SETTLE_DELAY, partial(self._freeze, self._settle_asks))
+    def _freeze(self, ask: int):
+        if ask == self._settle_asks: # a later ask has its own timer
+            freeze_long_lived()
     def restore_session(self):
         """Bring back the song and position from the last quit (startup.remember), playing only if startup.resume."""
         cf = self.app.cf
