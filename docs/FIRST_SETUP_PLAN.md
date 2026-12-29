@@ -215,6 +215,18 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M5: Reset asks first, then goes straight into setup (S5; D6)
 
+**Status:** done on 2026-12-29 on branch `first-setup-m5`. Where it differs from the steps below:
+- Reset did not leave the user on `MainScreen`, as S5 says. It also called `action_quit`, so the app closed 2.5 s later. It no longer quits.
+- `MainScreen` is replaced, not kept. The `AppReset` branch switches to the wizard, which takes the old one off the stack. It then uninstalls `"main"`, so the switch removes the old screen, and installs a new `MainScreen()` that setup finishes into. A kept one shows the old values: after setup picked another folder, Settings still showed the old path in `#library_path`, and **Import** reads that box and saves it back to `cf.library_path`. The now-playing bar also kept the purged song. `test_finishing_after_reset_shows_the_new_import` failed this way with the design in step 3. So `test_confirmed_reset_opens_a_fresh_wizard` checks that the old `MainScreen` is removed (`is_attached` and `is_running` both False) instead of counting its rows.
+- The branch also stops the old screen's play counter first, as **Purge** does, since song ids restart. It clears Discord presence (`rp.stop()`) and applies the reset `rich_presence` (off) straight away, like the theme. The theme comes from `cf.theme` (`textual-dark` after the reset), not a second copy of the default.
+- `ResetModal`: Escape also cancels. "Reset TUIMusic?" is its title, with the rest of the approved text below it. Its style is in `quit_modal.tcss`, so `CSS_PATH` is unchanged.
+- The cancel test checks that no `AppReset` was posted, because the Settings harness has no orchestrator to call `fake_library.reset`. `test_reset_posts_app_reset_and_awaits_action_quit` became `test_confirmed_reset_posts_app_reset_and_does_not_quit`. Also new: `test_escape_cancels_the_reset`, and an order test in `TestAppResetDispatch`.
+- After a reset the scanning page offers no Keep/Replace, because the purge runs before the wizard counts the library (M4).
+- Verified with `drive.py` (`m5-cancel`, `m5-reset-c`):
+  - Cancel, Enter on the focused **Cancel**, and Escape each close the modal. `config.toml` keeps the seed values (volume 50, `first_start = false`) and the 3 songs stay.
+  - With a song playing, Reset → Cancel keeps it playing. Reset → confirm logs `Stopping playback` and opens `Setup - 1 of 7` with the default `~/Music` path. The typed seed folder imports (`Imported 3 new songs.`), and finishing opens `MainScreen` with 3 rows, an empty now-playing bar and the new folder in Settings. `setup audio stopped` is logged 0.4 s after `AppRestart`.
+  - A `--reuse` relaunch opens `MainScreen` with 3 rows, no wizard, and the default volume 100.
+
 **Files:** modify `app/ui/pages/settings.py` (`reset`), `app/ui/modals.py` (new `ResetModal`) and `app/core/orchestrator.py` (`AppReset` branch). Style: extend `app/ui/styles/modals/quit_modal.tcss`, or add `reset_modal.tcss` to `CSS_PATH`. Tests: `tests/integration/test_settings_view_claude.py`, `tests/integration/test_app_startup_claude.py`.
 
 **Interfaces:**

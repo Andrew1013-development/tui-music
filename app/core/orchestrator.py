@@ -47,5 +47,15 @@ class MessageOrchestrator:
         if isinstance(message, AppRestart): # setup finished: replace the wizard with the app, built now so it loads the import
             self.app.cf.first_start = False
             self.app.switch_screen("main")
-        if isinstance(message, AppReset):
+        if isinstance(message, AppReset): # confirmed in Settings: empty everything, then run setup now
+            from ..ui.first_setup import FirstSetupScreen
+            from ..ui.main import MainScreen
+            self.app.get_screen("main").tracker.stop() # song ids restart after the purge, so a last tick must not count a play
+            self.app.ap.stop()
+            self.app.rp.stop() # forget the song, so turning presence on later can't show it
             self.app.library.reset()
+            self.app.theme = self.app.cf.theme # the reset settings that apply live
+            self.app.rp.set_enabled(self.app.cf.rich_presence)
+            self.app.switch_screen(FirstSetupScreen()) # takes the old MainScreen off the stack,
+            self.app.uninstall_screen("main") # so the switch removes it, with its stale Settings values and now-playing bar
+            self.app.install_screen(MainScreen(), "main") # setup finishes into this one, which reads the new library and config

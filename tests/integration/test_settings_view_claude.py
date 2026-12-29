@@ -3,9 +3,10 @@ import threading
 from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
-from textual.widgets import Switch, Select, Input, RadioSet, RadioButton
+from textual.widgets import Switch, Select, Input, RadioSet, RadioButton, Static
 from textual.widgets.select import InvalidSelectValueError
 
+from app.ui.modals import ResetModal
 from app.ui.pages.settings import SettingsPage
 from app.core.textual.messages import AppReset
 
@@ -209,18 +210,52 @@ class TestSettingsPageLibraryButtons:
 
 
 class TestSettingsPageReset:
-    async def test_reset_posts_app_reset_and_awaits_action_quit(self, make_harness_app, fake_db, real_cf):
-        # A consistent color_scheme/theme pairing is used so this test
-        # isolates the reset flow from the unrelated mismatch-crash bug
-        # documented above.
-        real_cf.color_scheme = 0
-        real_cf.theme = "tokyo-night"
-        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+    async def open_reset_modal(self, app, pilot):
+        app.query_one("#reset-button").scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click("#reset-button")
+        await pilot.pause()
+        assert isinstance(app.screen, ResetModal)
+    def resets_posted(self, mock_post):
+        return [c for c in mock_post.call_args_list if isinstance(c.args[0], AppReset)]
+    async def test_reset_asks_first_and_cancel_keeps_everything(self, make_harness_app, fake_library, real_cf):
+        app = make_harness_app(SettingsPage(), cf=real_cf)
         app.action_quit = AsyncMock()
-        async with app.run_test() as pilot:
+        async with app.run_test(size=(120, 40)) as pilot:
             page = app.query_one(SettingsPage)
             with patch.object(page, "post_message", wraps=page.post_message) as mock_post:
-                await page.reset()
-                mock_post.assert_called_once()
-                assert isinstance(mock_post.call_args[0][0], AppReset)
-            assert app.action_quit.await_count == 1
+                await self.open_reset_modal(app, pilot)
+                modal = app.screen
+                assert app.focused is modal.query_one("#cancel-reset")  # Enter straight away keeps everything
+                assert " ".join(str(s.content) for s in modal.query(Static)) == (
+                    "Reset TUIMusic? This deletes every song, playlist and play count from the library"
+                    " and restores the default settings. Your music files are not touched."
+                )
+                await pilot.click("#cancel-reset")
+                await pilot.pause()
+                assert not isinstance(app.screen, ResetModal)
+                assert self.resets_posted(mock_post) == []
+            fake_library.reset.assert_not_called()
+            assert app.action_quit.await_count == 0
+    async def test_escape_cancels_the_reset(self, make_harness_app, real_cf):
+        app = make_harness_app(SettingsPage(), cf=real_cf)
+        async with app.run_test(size=(120, 40)) as pilot:
+            page = app.query_one(SettingsPage)
+            with patch.object(page, "post_message", wraps=page.post_message) as mock_post:
+                await self.open_reset_modal(app, pilot)
+                await pilot.press("escape")
+                await pilot.pause()
+                assert not isinstance(app.screen, ResetModal)
+                assert self.resets_posted(mock_post) == []
+    async def test_confirmed_reset_posts_app_reset_and_does_not_quit(self, make_harness_app, real_cf):
+        app = make_harness_app(SettingsPage(), cf=real_cf)
+        app.action_quit = AsyncMock()
+        async with app.run_test(size=(120, 40)) as pilot:
+            page = app.query_one(SettingsPage)
+            with patch.object(page, "post_message", wraps=page.post_message) as mock_post:
+                await self.open_reset_modal(app, pilot)
+                await pilot.click("#confirm-reset")
+                await pilot.pause()
+                assert not isinstance(app.screen, ResetModal)
+                assert len(self.resets_posted(mock_post)) == 1  # the orchestrator resets and opens setup
+            assert app.action_quit.await_count == 0  # Reset used to close the app
