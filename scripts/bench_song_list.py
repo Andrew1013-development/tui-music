@@ -104,6 +104,16 @@ if "no-album-grid" in args.patch:  # isolate the cost of mounting one widget gro
 if "slow-ui" in args.patch:  # what the playback bar costs at 60 Hz: run it at 4 Hz instead
     from app.ui import main as ui_main
     ui_main.UPDATE_INTERVAL = 1 / 4
+SHOWN = {}  # query -> when the app put in its rows, where it searches asynchronously (SongsView.show_rows)
+from app.ui.pages.songs import SongsView
+if hasattr(SongsView, "show_rows"):
+    _show_rows = SongsView.show_rows
+    def _timed_show_rows(self, query, *a, **k):
+        result = _show_rows(self, query, *a, **k)
+        if self.shown_query == query:
+            SHOWN[query] = time.perf_counter()
+        return result
+    SongsView.show_rows = _timed_show_rows
 cf = Configuration("config.toml")
 cf.first_start = False
 cf.library_path = str(work).replace("\\", "/")
@@ -204,8 +214,31 @@ async def run():
         # one keystroke in the search box, then clearing it
         GC["pauses"].clear()
         search = main.query_one("#songs_search")
-        t0 = time.perf_counter(); search.value = "nig"; await pilot.pause(); results["search 'nig'"] = f"{(time.perf_counter()-t0)*1000:7.1f} ms, {table.row_count} rows"
-        t0 = time.perf_counter(); search.value = ""; await pilot.pause(); results["search cleared"] = f"{(time.perf_counter()-t0)*1000:7.1f} ms, {table.row_count} rows"
+        async def until_shown(query):  # the app may search after a pause in typing, in a thread (SongsView.shown_query)
+            for _ in range(2000):
+                if getattr(table, "shown_query", query) == query:
+                    return
+                await pilot.pause(0.005)
+        async def timed_search(query):  # until the rows show it, and the worst stall meanwhile
+            lags.clear(); probe_state["on"] = True; probe_state["last"] = None
+            SHOWN.pop(query, None)
+            t0 = time.perf_counter(); search.value = query; await pilot.pause(); await until_shown(query)
+            ms = (SHOWN.get(query, time.perf_counter()) - t0) * 1000
+            probe_state["on"] = False
+            return f"{ms:7.1f} ms, {table.row_count} rows, worst stall {max(lags, default=0):6.1f} ms"
+        results["search 'nig'"] = await timed_search("nig")
+        results["search cleared"] = await timed_search("")
+        # typing "night" at 8 keys a second, as a person does
+        lags.clear(); probe_state["on"] = True; probe_state["last"] = None
+        SHOWN.pop("night", None)
+        for i in range(1, 6):
+            search.value = "night"[:i]; last_key = time.perf_counter()
+            if i < 5:
+                await asyncio.sleep(1 / 8)
+        await until_shown("night")
+        results["typing 'night'"] = f"{stats(lags)}  results {(SHOWN.get("night", time.perf_counter())-last_key)*1000:6.1f} ms after the last key"
+        probe_state["on"] = False
+        search.value = ""; await pilot.pause(); await until_shown("")
 
         # a full "songs" refresh, what an import or a playlist edit posts
         t0 = time.perf_counter(); table.songs = app.db.get_all_songs(); await pilot.pause(); results["songs refresh"] = f"{(time.perf_counter()-t0)*1000:7.1f} ms"

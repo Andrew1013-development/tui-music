@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–3 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–4 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -130,6 +130,9 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
 - Score in a thread worker (`@work(thread=True, exclusive=True)`), then apply the result on the main thread, so a keystroke never blocks scrolling.
 - Stop rebuilding the whole table when nothing it shows changed. Keep a `Song` → row cache, so a cleared search doesn't rebuild 10,000 rows' `Content` objects. A full `"songs"` refresh after an import can diff by song id and add or remove only what changed.
 - Expect: a keystroke under 150 ms and a clear under 300 ms at 10,000 songs. If the DataTable rebuild alone still misses those targets, go to Phase 5.
+- Done 2026-12-30. The search box searches 150 ms after the last keystroke (`SEARCH_DELAY`). `SongsView.score_songs` scores and highlights in a thread worker. `show_rows` puts the rows in on the main thread, unless a newer search or a refresh started meanwhile. Thread workers can't be stopped, so an older search can finish after a newer one. `shown_query` says which search the rows show. The per-song `self.log` is gone, and each song's unsearched title, artist and album cells are kept, so clearing a search reuses them. The biggest gain wasn't in the plan. `DataTable` measures every cell of every new row to size auto-width columns, and each measurement asks the OS for the terminal's size: about 55% of clearing at 10,000 songs. `SongTable._update_dimensions` skips that when every column has a fixed width, which is the case for the songs list. The album and playlist tables still measure. The benchmark now times searches until the rows are in (`show_rows`), records the worst stall meanwhile, and adds typing "night" at 8 keys a second.
+- Not done: diffing a full `"songs"` refresh by song id. Songs are listed by title, and `DataTable` can only append rows, so an import's new songs would land out of order. After Phase 3 a full refresh takes 62–123 ms.
+- Targets at 10,000 songs, partly met: the worst stall while typing is 167 ms (target 150). Clearing takes 396 ms from the keystroke (target 300), 150 ms of that the debounce and 231 ms the main thread putting in 10,000 rows. Phase 5 is the way to go further, and it's the owner's call.
 
 ### Phase 5 (decide after Phase 4): a virtual song list
 
@@ -177,3 +180,16 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 | Full `"songs"` refresh | 217 → 69 ms | 254 → 69 ms | 430 → 110 ms |
 
   "0 ms" means no pause over 20 ms. Finding 7, the startup `NoMatches` on `#album_songs`, didn't appear in about 80 benchmark runs on the merged code, before or after this phase.
+- Phase 4, alternating with Phase 3, 3 runs each. For Phase 3 the search ran on the main thread, so its search and clear times are also how long the screen froze. Its stall columns miss part of that, because the block starts before the probe's first tick.
+
+| Phase 3 → Phase 4 | 2,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Typing "night", worst stall | 281 → 52 ms | 648 → 129 ms | 820 → 167 ms |
+| Typing "night", results after the last key | — → 257 ms | — → 350 ms | — → 408 ms |
+| One search, keystroke to results | 291 → 258 ms | 535 → 340 ms | 860 → 395 ms |
+| One search, worst stall | 291 → 84 ms | 535 → 121 ms | 860 → 89 ms |
+| Clearing, keystroke to all rows | 445 → 230 ms | 975 → 313 ms | 1,746 → 396 ms |
+| Clearing, worst stall | 445 → 21 ms | 975 → 22 ms | 1,746 → 231 ms |
+| Worst scrolling stall | 31 → 25 ms | 30 → 31 ms | 36 → 32 ms |
+
+  Times from a keystroke include the 150 ms wait for typing to pause.

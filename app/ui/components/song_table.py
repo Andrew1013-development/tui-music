@@ -31,6 +31,13 @@ class SongTable(DataTable):
             self.screen.now_playing = None
             self.notify("This track could not be played.", title="Audio playback", severity="error")
         self.screen.ui_timer.resume()
+    def _update_dimensions(self, new_rows):
+        # DataTable measures every cell of every new row to size auto-width columns, and each measurement asks the OS for
+        # the terminal's size: most of the time 10,000 rows took. With fixed widths and one-line rows nothing needs it.
+        if not any(column.auto_width for column in self.columns.values()) and not any(
+                self.rows[key].auto_height for key in new_rows if key in self.rows):
+            new_rows = ()
+        super()._update_dimensions(new_rows) # still sets the scrollable size
     @contextmanager
     def keep_cursor(self):
         """Rebuild the rows inside this block; the cursor returns to its song if that song is still listed."""

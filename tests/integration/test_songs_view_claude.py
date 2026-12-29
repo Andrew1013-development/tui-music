@@ -27,6 +27,13 @@ def row_song_ids(view: SongsView) -> list[str]:
     return [view.coordinate_to_cell_key((r, 0)).row_key.value for r in range(view.row_count)]
 
 
+async def search(app, pilot, view: SongsView, query: str):
+    """Set the query and wait for its results: scoring runs in a thread worker."""
+    view.search_query = query
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
 class TestSongsViewSearch:
     async def test_no_query_shows_all_songs_unfiltered(self, make_harness_app, fake_db):
         songs = [make_song(1, title="B"), make_song(2, title="A")]
@@ -48,8 +55,7 @@ class TestSongsViewSearch:
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
         async with app.run_test() as pilot:
             view = app.query_one(SongsView)
-            view.search_query = "Exact"
-            await pilot.pause()
+            await search(app, pilot, view, "Exact")
             # id 4 has no "Exact"-matchable characters at all (no 'x' anywhere in
             # its fields) -> fuzzy score 0 -> excluded entirely by `if search_score > 0`
             assert row_song_ids(view) == ["2", "1", "3"]
@@ -59,8 +65,7 @@ class TestSongsViewSearch:
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
         async with app.run_test() as pilot:
             view = app.query_one(SongsView)
-            view.search_query = "Match"
-            await pilot.pause()
+            await search(app, pilot, view, "Match")
             assert row_song_ids(view) == ["1"]
     async def test_clearing_search_restores_full_list(self, make_harness_app, fake_db):
         songs = [make_song(1, title="Alpha"), make_song(2, title="Beta")]
@@ -68,11 +73,9 @@ class TestSongsViewSearch:
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
         async with app.run_test() as pilot:
             view = app.query_one(SongsView)
-            view.search_query = "Alpha"
-            await pilot.pause()
+            await search(app, pilot, view, "Alpha")
             assert view.row_count == 1
-            view.search_query = ""
-            await pilot.pause()
+            await search(app, pilot, view, "")
             assert view.row_count == 2
     async def test_exact_substring_bonus_is_case_sensitive_unlike_fuzzy_match(self, make_harness_app, fake_db):
         # Documents a real scoring inconsistency, verified directly: textual's
@@ -89,8 +92,7 @@ class TestSongsViewSearch:
         app1 = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
         async with app1.run_test() as pilot:
             view1 = app1.query_one(SongsView)
-            view1.search_query = "rock"
-            await pilot.pause()
+            await search(app1, pilot, view1, "rock")
             same_case_visible = view1.row_count
 
         fake_db2 = fake_db
@@ -98,14 +100,111 @@ class TestSongsViewSearch:
         app2 = make_harness_app(SongsView(id="songs_view"), db=fake_db2, include_playback_info=False)
         async with app2.run_test() as pilot:
             view2 = app2.query_one(SongsView)
-            view2.search_query = "rock"
-            await pilot.pause()
+            await search(app2, pilot, view2, "rock")
             # Both are found (fuzzy matching alone is enough here) -- the bug is
             # in *ranking*, not inclusion. Confirmed both remain visible:
             different_case_visible = view2.row_count
 
         assert same_case_visible == 1
         assert different_case_visible == 1
+
+    async def test_results_of_an_older_search_are_never_shown(self, make_harness_app, fake_db):
+        # thread workers can't be stopped: an older search may finish after a newer one started
+        from textual.content import Content
+        songs = [make_song(1, title="Alpha"), make_song(2, title="Beta")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            await search(app, pilot, view, "Beta")
+            view.show_rows("Alpha", view.songs, [(songs[0], Content("Alpha"), Content("Test Artist"), Content("Test Album"))])
+            assert row_song_ids(view) == ["2"]
+            assert view.shown_query == "Beta"
+    async def test_clearing_the_search_shows_play_counts_updated_meanwhile(self, make_harness_app, fake_db):
+        import dataclasses
+        from textual.coordinate import Coordinate
+        songs = [make_song(1, title="Alpha", plays=1), make_song(2, title="Beta")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            await search(app, pilot, view, "Alpha")
+            view.update_song(dataclasses.replace(songs[0], plays=5))  # a play counted while searching
+            await search(app, pilot, view, "")
+            assert view.get_cell("1", "Plays") == 5
+
+    async def test_results_scored_before_a_refresh_are_never_shown(self, make_harness_app, fake_db):
+        # the refresh starts its own search for the same query; the old one may finish after it
+        from textual.content import Content
+        old = [make_song(1, title="Alpha"), make_song(2, title="Alpha two")]
+        fake_db.get_all_songs.return_value = old
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            await search(app, pilot, view, "Alpha")
+            view.songs = [make_song(1, title="Alpha")]  # song 2 was removed
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            view.show_rows("Alpha", old, [(old[1], Content("Alpha two"), Content(""), Content(""))])
+            assert row_song_ids(view) == ["1"]
+    async def test_listed_songs_skips_rows_whose_song_a_refresh_removed(self, make_harness_app, fake_db):
+        # between a refresh and its search's results the rows still show the old songs; shuffle reads them
+        songs = [make_song(1, title="Alpha"), make_song(2, title="Beta")]
+        fake_db.get_all_songs.return_value = songs
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            await search(app, pilot, view, "Alpha")
+            view.set_reactive(SongsView.songs, [songs[1]])  # replaced, rows not rebuilt yet
+            assert view.listed_songs() == []
+
+
+class TestSongsSearchBox:
+    async def test_the_search_runs_once_typing_pauses_not_on_every_keystroke(self, make_harness_app, fake_db, monkeypatch):
+        # each search rebuilds the table, so typing "nig" used to rebuild it three times
+        monkeypatch.setattr("app.ui.pages.songs.SEARCH_DELAY", 0.5)  # longer than the gaps between test keystrokes
+        fake_db.get_all_songs.return_value = [make_song(1, title="night"), make_song(2, title="day")]
+        app = make_harness_app(SongsPage(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            view = app.query_one(SongsView)
+            searched = []
+            update_view = view.update_view
+            view.update_view = lambda *args, **kwargs: (searched.append(view.search_query), update_view(*args, **kwargs))
+            app.query_one("#songs_search").focus()
+            await pilot.press("n", "i", "g")
+            assert searched == []
+            await pilot.pause(0.8)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert searched == ["nig"]
+            assert row_song_ids(view) == ["1"]
+
+
+class TestSongTableMeasuring:
+    # DataTable measures each new row's cells to size auto-width columns, and every measurement asks the OS for the
+    # terminal's size: most of the time it took to show 10,000 rows
+    async def test_rows_of_a_table_with_fixed_column_widths_are_not_measured(self, make_harness_app, fake_db, monkeypatch):
+        import textual.widgets._data_table as data_table
+        measured = []
+        measure = data_table.measure
+        monkeypatch.setattr(data_table, "measure", lambda *args, **kwargs: (measured.append(1), measure(*args, **kwargs))[1])
+        fake_db.get_all_songs.return_value = [make_song(i, title=f"Song {i}") for i in range(1, 51)]
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            view = app.query_one(SongsView)
+            assert view.row_count == 50
+            assert len(measured) == len(SongsView.HEADERS)  # each column's label, once; no cells
+            assert view.virtual_size.height == 51  # the rows and the header
+    async def test_an_auto_width_column_still_grows_to_fit(self, make_harness_app, fake_db):
+        from app.ui.components.song_table import SongTable
+        app = make_harness_app(SongTable(id="table"), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            table = app.query_one(SongTable)
+            table.add_column("Title", key="Title")
+            table.add_row("A title much longer than its column label", key="1")
+            await pilot.pause()
+            assert table.columns["Title"].get_render_width(table) >= len("A title much longer than its column label")
 
 
 class TestSongsViewRowSelection:

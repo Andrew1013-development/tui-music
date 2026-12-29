@@ -1,4 +1,6 @@
+from contextlib import nullcontext
 from datetime import datetime
+from functools import partial
 from logging import getLogger
 
 from textual import on, work
@@ -21,10 +23,13 @@ from app.core.online.lrc import LRC, LRCLyric
 
 logger = getLogger(__name__)
 
+SEARCH_DELAY = 0.15 # seconds after the last keystroke: each search rebuilds the song table
+
 class SongsPage(Vertical):
     BINDINGS = [
         Binding("l", "lyrics", "Lyrics"),
     ]
+    _keystrokes = 0
 
     def compose(self) -> ComposeResult:
         yield SongsSearch(id="songs_search")
@@ -33,7 +38,11 @@ class SongsPage(Vertical):
             yield LyricsView(id="lyrics_view")
     @on(Input.Changed, "#songs_search")
     def filter_songs(self, event: Input.Changed):
-        self.query_one("#songs_view", SongsView).search_query = event.value
+        self._keystrokes += 1
+        self.set_timer(SEARCH_DELAY, partial(self.search_songs, self._keystrokes, event.value))
+    def search_songs(self, keystroke: int, query: str):
+        if keystroke == self._keystrokes: # a later keystroke has its own timer
+            self.query_one("#songs_view", SongsView).search_query = query
     def action_lyrics(self):
         switcher = self.query_one(ContentSwitcher)
         if switcher.current == "songs_view":
@@ -60,7 +69,11 @@ class SongsView(SongTable):
     
     songs: reactive[list[Song]] = reactive([])
     search_query: reactive[str] = reactive("")
-    
+    shown_query: str = "" # the search the rows show: scoring runs in a thread, so it can lag search_query
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._plain_cells: dict[int, tuple[Content, Content, Content]] = {} # title, artist, album per song id, unsearched
     def on_mount(self) -> None:
         for name, width in self.HEADERS:
             self.add_column(name, width=width, key=name)
@@ -73,7 +86,7 @@ class SongsView(SongTable):
     def listed_songs(self) -> list[Song]:
         """The songs the table shows (a search narrows them), in its order."""
         by_key = {str(song.id): song for song in self.songs}
-        return [by_key[row.key.value] for row in self.ordered_rows]
+        return [by_key[row.key.value] for row in self.ordered_rows if row.key.value in by_key] # a refresh's search may not have shown yet
     def action_rewind(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(-self.app.cf.playback_interval)
@@ -94,53 +107,51 @@ class SongsView(SongTable):
             )
         )
     def watch_songs(self):
-        with self.keep_cursor():
-            self.update_view()
+        self._plain_cells.clear()
+        self.update_view(keep_cursor=True)
     def watch_search_query(self):
-        self.update_view()
+        self.update_view() # a new search starts at the top
     def update_song(self, song: Song):
         # keep the snapshot in step, or the next search would bring back the old counts
         for index, old in enumerate(self.songs):
             if old.id == song.id:
                 self.songs[index] = song
         super().update_song(song)
-    def update_view(self):
-        matcher = None
-        results = []
-        display_songs = self.songs
-        
+    def update_view(self, keep_cursor: bool = False):
         if self.search_query:
-            matcher = Matcher(self.search_query, match_style=Style(bold=True, underline=True))
-            for song in self.songs:
-                title_score = matcher.match(song.title) + (self.search_query in song.title) * 100.0
-                artist_score = matcher.match(song.artist) + (self.search_query in song.artist) * 100.0
-                album_score = matcher.match(song.album) + (self.search_query in song.album) * 100.0
-                search_score = title_score * 4 + artist_score * 2 + album_score
-                self.log(f"{song.title} = {search_score} ({title_score}, {artist_score}, {album_score})")
-                if search_score > 0:
-                    results.append((search_score, song))
-            results.sort(key=lambda x: x[0], reverse=True)
-            display_songs = [item[1] for item in results]
-        
-        self.clear()
-        for song in display_songs:
-            if matcher:
-                title = matcher.highlight(song.title)
-                artist = matcher.highlight(song.artist)
-                album = matcher.highlight(song.album)
-            else:
-                title = Content.from_text(song.title)
-                artist = Content.from_text(song.artist)
-                album = Content.from_text(song.album)
-            self.add_row(
-                title,
-                artist,
-                album,
-                song.year,
-                song.plays,
-                format_time(song.duration),
-                key=str(song.id)
-            )
+            self.score_songs(self.search_query, self.songs, keep_cursor)
+        else:
+            self.show_rows("", self.songs, [(song, *self.plain_cells(song)) for song in self.songs], keep_cursor)
+    def plain_cells(self, song: Song) -> tuple[Content, Content, Content]:
+        """Kept per song, so clearing a search doesn't make three new Content objects for every song again."""
+        cells = self._plain_cells.get(song.id)
+        if cells is None:
+            cells = self._plain_cells[song.id] = (Content.from_text(song.title), Content.from_text(song.artist), Content.from_text(song.album))
+        return cells
+    @work(thread=True, exclusive=True, group="song_search")
+    def score_songs(self, query: str, songs: list[Song], keep_cursor: bool):
+        """In a thread, so typing never blocks scrolling. The rows go in on the main thread."""
+        matcher = Matcher(query, match_style=Style(bold=True, underline=True))
+        results = []
+        for song in songs:
+            title_score = matcher.match(song.title) + (query in song.title) * 100.0
+            artist_score = matcher.match(song.artist) + (query in song.artist) * 100.0
+            album_score = matcher.match(song.album) + (query in song.album) * 100.0
+            search_score = title_score * 4 + artist_score * 2 + album_score
+            if search_score > 0:
+                results.append((search_score, song))
+        results.sort(key=lambda x: x[0], reverse=True)
+        rows = [(song, matcher.highlight(song.title), matcher.highlight(song.artist), matcher.highlight(song.album)) for _, song in results]
+        self.app.call_from_thread(self.show_rows, query, songs, rows, keep_cursor)
+    def show_rows(self, query: str, songs: list[Song], rows: list[tuple[Song, Content, Content, Content]], keep_cursor: bool = False):
+        """Put in the rows a search of songs found, unless a newer search or a refresh started meanwhile: thread workers can't be stopped."""
+        if query != self.search_query or songs is not self.songs:
+            return
+        with self.keep_cursor() if keep_cursor else nullcontext():
+            self.clear()
+            for song, title, artist, album in rows:
+                self.add_row(title, artist, album, song.year, song.plays, format_time(song.duration), key=str(song.id))
+        self.shown_query = query
     @work(exclusive=True, thread=True)
     def update_lyrics(self, song: Song):
         lyrics_view = self.screen.query_one(LyricsView)

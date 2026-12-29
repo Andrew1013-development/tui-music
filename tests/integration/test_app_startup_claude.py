@@ -371,7 +371,10 @@ async def test_search_after_a_counted_play_shows_the_new_count_and_starts_at_the
         await app.mo.orchestrate(DatabaseUpdate("songs", song_id=ids["bravo"]))
 
         table.search_query = "bravo"
-        await pilot.pause()
+        for _ in range(50):  # scoring runs in a thread worker
+            if table.shown_query == "bravo":
+                break
+            await pilot.pause(0.02)
         assert table.get_cell(str(ids["bravo"]), "Plays") == 1
         assert table.cursor_row == 0
 
