@@ -5,6 +5,7 @@ from textual.app import ComposeResult
 from textual.containers import VerticalScroll, VerticalGroup, HorizontalGroup
 from textual.widgets import Static, Input, Button, Select, Label, Rule
 
+from ...core.helpers import apply_log_level
 from ...core.textual.messages import AppReset
 from ..modals import ResetModal
 from ..components.options import OnlineOptions, PlaybackOptions
@@ -26,9 +27,6 @@ class SettingsPage(VerticalScroll):
                 yield Button("Import", id="import_button")
                 yield Button("Update", id="update_button")
                 yield Button("Purge", id="purge_button")
-        with HorizontalGroup(classes="settings-inline"):
-            yield Label("Update library")
-            yield Select([("On startup", 0), ("On interval", 1), ("Manual", 2)], id="library_update")
         yield Rule()
         # playback settings, with the startup ones (first setup shows the same controls)
         yield Static("Playback", classes="section-heading")
@@ -61,12 +59,12 @@ class SettingsPage(VerticalScroll):
             yield Button("Export configuration")
     def on_mount(self):
         self.query_one("#library_path", Input).value = self.app.cf.library_path
-        self.query_one("#library_update", Select).value = self.app.cf.library_update
         self.query_one("#logging_level", Select).value = self.app.cf.logging_level
     def on_select_changed(self, event: Select.Changed):
         match (event.select.id):
-            case "library_update":
-                self.app.cf.library_update = event.value
+            case "logging_level":
+                self.app.cf.logging_level = event.value
+                apply_log_level(event.value)
     @on(Button.Pressed, "#import_button")
     def import_library(self):
         path = self.query_one("#library_path", Input).value

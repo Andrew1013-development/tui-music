@@ -15,7 +15,7 @@ Revision 10 (work-in-progress):
     - [ ] ListenBrainz (scrobbling). Stub only. Needs a user token and a submit call, reusing the last.fm queue. 1–1.5.
     - [ ] MusicBrainz (metadata). Stub only. Decide what it fetches (tags, AcoustID, cover art) before building it. Plan, then 3–5.
 - [ ] Now Playing screen. Depends on queues. 2–3.
-- [ ] Queues. `PlaybackQueue` is a stub and "Add to queue" does nothing. A song that ends does not advance to the next one, and F1 and F2 only move the cursor on the Songs tab. Shuffle, Now Playing and resume all depend on this, so build it first. 4–6.
+- [ ] Queues. `PlaybackQueue` is a stub and "Add to queue" does nothing. F1, F2 and a song that ends move through the Songs tab only, even when the song came from an album or a playlist. Shuffle, Now Playing and resume all depend on this, so build it first. 4–6.
 
 Revision 11:
 - [~] (UI) Loading screen. Waits 2.5 s and does nothing else. Run startup work here: migrations, config checks, and the `library_update` setting. 1–2.

@@ -110,8 +110,8 @@ class TestPlaylistsDetails:
             table.action_select_cursor()
             await pilot.pause()
 
-            fake_ap.play.assert_called_once_with("/music/pt.mp3")
-            fake_rp.update.assert_called_once_with(song)
+            fake_ap.play.assert_called_once_with("/music/pt.mp3", 0.0, False)
+            fake_rp.update.assert_called_once_with(song, 0.0)
             assert app.screen.ui_timer.resume_calls == 1
             assert table.get_cell_at(Coordinate(0, 1)) == 4  # selecting doesn't count a play
             info = app.screen.query_one(PlaybackInfo)

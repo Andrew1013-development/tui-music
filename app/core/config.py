@@ -18,6 +18,7 @@ def _defaults() -> dict:
         "online": {"rich_presence": False, "lrc": False, "last_fm": False},
         "debug": {"logging_level": 20},
         "appearance": {"color_scheme": 0, "theme": "textual-dark"},
+        "session": {"song_id": 0, "position": 0.0}, # where the last quit left off; song_id 0 means none
         # the build info lives only here; bump it by hand (number = days since 2025-12-07, see CLAUDE.md)
         "build": {"version": "v0.0.1", "revision": 10, "number": 291, "flag": "A"},
     }
@@ -108,6 +109,17 @@ class Configuration:
     @resume.setter
     def resume(self, enabled: bool):
         self._data["startup"]["resume"] = enabled
+        self.save()
+    # the last session, for remember and resume
+    @property
+    def last_song_id(self) -> int:
+        return self._data["session"]["song_id"]
+    @property
+    def last_position(self) -> float:
+        return self._data["session"]["position"]
+    def save_session(self, song_id: int, position: float):
+        """Keep the song (0 for none) and position for the next launch, in one save."""
+        self._data["session"].update(song_id=song_id, position=position)
         self.save()
     # library settings
     @property

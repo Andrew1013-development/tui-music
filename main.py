@@ -15,6 +15,7 @@ from app.core.audio import AudioPlayback
 from app.core.config import Configuration
 from app.core.online.presence import CLIENT_ID, RichPresence
 from app.core.misc import suy
+from app.core.helpers import apply_log_level
 from app.core.textual.messages import AppMessage
 from app.core.orchestrator import MessageOrchestrator
 from app.core.controller import LibraryController
@@ -72,6 +73,7 @@ class TUIMusic(App[None]):
             sys.exit(str(e))
         self.ap = AudioPlayback()
         self.cf = Configuration()
+        apply_log_level(self.cf.logging_level)
         self.rp = RichPresence(CLIENT_ID, enabled=self.cf.rich_presence) # connects to Discord only while the setting is on
         self.mo = MessageOrchestrator(self)
         self.library = LibraryController(self) # every library write goes through here

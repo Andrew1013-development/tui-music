@@ -12,10 +12,23 @@ class AudioPlayback:
     def __init__(self) -> None:
         logger.info("Initializing audio playback device")
         self._playback = Playback()
-    def play(self, path: str) -> None:
-        logger.info(f"Playing file {path}")
-        self._playback.load_file(path)
-        self._playback.play()
+    def play(self, path: str, position: float = 0.0, paused: bool = False) -> None:
+        """Play the file from position seconds; paused loads it there, ready for resume()."""
+        logger.info(f"Playing file {path} from {position} s{" (paused)" if paused else ""}")
+        if not position and not paused:
+            self._playback.load_file(path)
+            self._playback.play()
+            return
+        volume = self._playback.volume
+        self._playback.set_volume(0) # just_playback seeks only once the stream runs: load and start it silent, then jump
+        try:
+            self._playback.load_file(path)
+            self._playback.play()
+            if paused:
+                self._playback.pause()
+            self._playback.seek(position)
+        finally:
+            self._playback.set_volume(volume)
     def pause(self) -> None:
         logger.info("Pausing playback")
         self._playback.pause()

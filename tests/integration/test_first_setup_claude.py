@@ -512,7 +512,8 @@ async def test_online_switches_start_off_and_save(tmp_path, db, monkeypatch):
         await to_page(pilot, screen, "online")
         page = screen.query_one("#online")
         assert page.query_one("OnlineOptions")
-        assert [page.query_one(f"#{name}", Switch).value for name in ("rich_presence", "lrc", "last_fm")] == [False] * 3
+        assert [page.query_one(f"#{name}", Switch).value for name in ("rich_presence", "lrc")] == [False] * 2
+        assert not page.query("#last_fm")  # no last.fm feature yet
         assert not any("album art" in str(s.content) for s in page.query(Static))  # no such feature
 
         await pilot.press("slash")  # open the tip now: appearing later, it narrows the page and can move a switch mid-click

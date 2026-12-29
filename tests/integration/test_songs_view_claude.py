@@ -123,11 +123,11 @@ class TestSongsViewRowSelection:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
-                fake_ap.play.assert_called_once_with("/music/now-playing.mp3")
-                fake_rp.update.assert_called_once_with(song)
+                fake_ap.play.assert_called_once_with("/music/now-playing.mp3", 0.0, False)
+                fake_rp.update.assert_called_once_with(song, 0.0)
                 for second in range(1, 4):  # what ui_timer does 60 times a second
                     app.screen.query_one(PlaybackInfo).update_progress(float(second))
-                assert fake_rp.method_calls == [call.update(song)]  # Discord draws the bar from timestamps
+                assert fake_rp.method_calls == [call.update(song, 0.0)]  # Discord draws the bar from timestamps
                 assert app.screen.ui_timer.resume_calls == 1
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
@@ -212,7 +212,7 @@ class TestSongsViewRowSelection:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
-                fake_ap.play.assert_called_once_with(song.filepath)  # the song did play
+                fake_ap.play.assert_called_once_with(song.filepath, 0.0, False)  # the song did play
                 discord.assert_not_called()  # but nothing connected to Discord
                 assert rp.enabled is False
         rp.shutdown()

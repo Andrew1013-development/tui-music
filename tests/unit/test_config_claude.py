@@ -98,6 +98,23 @@ class TestConfigurationResetAndRestore:
         cf.restore_to_original()
         assert cf.library_path == str(Path.home() / "Music")
 
+class TestConfigurationSession:
+    """The song and position at the last quit, for startup.remember and startup.resume."""
+    def test_a_fresh_install_has_no_session(self, tmp_path):
+        cf = Configuration(str(tmp_path / "config.toml"))
+        assert (cf.last_song_id, cf.last_position) == (0, 0.0)
+    def test_an_older_config_gets_an_empty_session(self, config_file):
+        assert (Configuration(config_file).last_song_id, Configuration(config_file).last_position) == (0, 0.0)
+    def test_save_session_persists_song_and_position(self, config_file):
+        Configuration(config_file).save_session(7, 83.5)
+        reloaded = Configuration(config_file)
+        assert (reloaded.last_song_id, reloaded.last_position) == (7, 83.5)
+    def test_restore_to_original_forgets_the_session(self, config_file):
+        cf = Configuration(config_file)
+        cf.save_session(7, 83.5)
+        cf.restore_to_original()  # Reset: the library is emptied, so the song id means nothing
+        assert (Configuration(config_file).last_song_id, Configuration(config_file).last_position) == (0, 0.0)
+
 class TestFreshInstallBootstrap:
     """These exercise Configuration(path) when config.toml genuinely does
     not exist yet -- the exact situation the app is in on a real first

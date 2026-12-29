@@ -10,16 +10,25 @@ class SongTable(DataTable):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected):
         self.play_song(self.app.db.get_song(event.row_key.value))
-    def play_song(self, song: Song):
+    def play_song(self, song: Song, position: float = 0.0, paused: bool = False):
+        """Play song from position seconds (a restored session), paused there if paused. Starting a song counts nothing."""
         for event in self.screen.tracker.flush(): # the previous song's listening time since its last save
             self.screen.count_event(event)
-        self.screen.query_one("PlaybackInfo").update_info(song)
-        self.app.rp.update(song)
+        info = self.screen.query_one("PlaybackInfo")
+        info.update_info(song)
+        if position:
+            info.update_progress(position)
+        self.app.rp.update(song, position)
+        if paused:
+            self.app.rp.pause(position)
         try:
-            self.app.ap.play(song.filepath)
+            self.app.ap.play(song.filepath, position, paused)
             self.screen.tracker.start(song.id, song.duration)
-        except MiniaudioError:
+            self.screen.tracker.seeked(position) # not a loop back to the start
+            self.screen.now_playing = song
+        except (MiniaudioError, FileNotFoundError): # FileNotFoundError: moved or deleted since the last import
             self.screen.tracker.stop() # the previous song was unloaded, which isn't a completion
+            self.screen.now_playing = None
             self.notify("This track could not be played.", title="Audio playback", severity="error")
         self.screen.ui_timer.resume()
     @contextmanager

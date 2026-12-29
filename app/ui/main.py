@@ -17,6 +17,9 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
+from app.core.models import Song
+from app.core.shuffle import Shuffler
+from app.core.textual.messages import AppExit
 from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker
 
 logger = logging.getLogger(__name__)
@@ -36,10 +39,14 @@ class MainScreen(Screen):
         Binding("=", "vol_up", "Vol+", key_display="+"),
         Binding("h", "help", "Help"),
     ]
+    now_playing: Song | None = None # the song in the player, set by SongTable.play_song
+
     def __init__(self):
         super().__init__()
         self.app.ap.set_volume(self.app.cf.volume)
+        self.app.ap.toggle_loop(self.app.cf.loop)
         self.tracker = PlayTracker()
+        self.shuffler = Shuffler()
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True, time_format="%H:%M:%S")
         with TabbedContent(initial="songs"):
@@ -69,6 +76,30 @@ class MainScreen(Screen):
         self.ui_timer = self.set_interval(UPDATE_INTERVAL, self.update_ui, pause=True)
         self.set_interval(TRACK_INTERVAL, self.track_playback) # ui_timer pauses during seeks, so it can't drive this
         self.query_one(PlaybackInfo).update_controls(self.app.cf.volume, self.app.cf.loop, self.app.cf.shuffle)
+        self.call_after_refresh(self.restore_session) # once the songs table has its rows
+    def restore_session(self):
+        """Bring back the song and position from the last quit (startup.remember), playing only if startup.resume."""
+        cf = self.app.cf
+        try:
+            song_id, position = int(cf.last_song_id), float(cf.last_position)
+        except (TypeError, ValueError): # config.toml edited by hand
+            return
+        if not cf.remember or not song_id or position < 0:
+            return
+        song = self.app.db.get_song(song_id)
+        if song is None: # removed from the library since
+            return
+        table = self.query_one(SongsView)
+        if str(song.id) in table.rows:
+            table.move_cursor(row=table.get_row_index(str(song.id)), animate=False)
+        table.play_song(song, position, paused=not cf.resume)
+    def save_session(self):
+        """On quit: keep the song and position for the next launch, or forget them when remember is off."""
+        song, ap = self.now_playing, self.app.ap
+        if self.app.cf.remember and song is not None:
+            self.app.cf.save_session(song.id, float(ap.current_time) if ap.active else 0.0)
+        else:
+            self.app.cf.save_session(0, 0.0)
     # actions -> bind to keypresses
     def action_toggle_play(self):
         if self.app.ap.playing:
@@ -81,12 +112,33 @@ class MainScreen(Screen):
             self.ui_timer.resume()
     def action_prev(self):
         table = self.query_one(SongsView)
+        if self.app.cf.shuffle:
+            if self.now_playing is not None: # it may have been picked from the list, not by shuffle
+                self.shuffler.played(self.now_playing.id)
+            song_id = self.shuffler.back()
+            if song_id is not None:
+                self.play_by_id(table, song_id)
+                return
         table.move_cursor(row=table.cursor_row - 1, animate=False)
         table.action_select_cursor()
     def action_next(self):
         table = self.query_one(SongsView)
+        if self.app.cf.shuffle:
+            if self.now_playing is not None:
+                self.shuffler.played(self.now_playing.id)
+            song_id = self.shuffler.next(table.listed_songs(), self.app.cf.shuffle_algorithm)
+            if song_id is not None:
+                self.play_by_id(table, song_id)
+            return
         table.move_cursor(row=table.cursor_row + 1, animate=True)
         table.action_select_cursor()
+    def play_by_id(self, table: SongsView, song_id: int):
+        """Play a song, with the cursor on its row if the table lists it."""
+        if str(song_id) in table.rows:
+            table.move_cursor(row=table.get_row_index(str(song_id)), animate=True)
+            table.action_select_cursor()
+        elif (song := self.app.db.get_song(song_id)) is not None: # hidden by a search since it played
+            table.play_song(song)
     def action_loop(self):
         self.app.cf.loop = not self.app.cf.loop
         self.app.ap.toggle_loop(self.app.cf.loop)
@@ -108,17 +160,31 @@ class MainScreen(Screen):
         if self.app.ap.playing:
             self.app.push_screen(QuitModal())
         else:
-            self.app.exit()
+            self.post_message(AppExit()) # the orchestrator saves the session first
     def track_playback(self):
         ap = self.app.ap
+        ended = False
         # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
             if isinstance(event, Completed): # Discord's progress bar runs on timestamps, so move it when the pass ends
                 if ap.active:
                     self.app.rp.seek(ap.current_time) # looped back to the start
                 else:
-                    self.app.rp.stop()
+                    ended = True
             self.count_event(event)
+        if ended and not self.play_next_at_end():
+            self.app.rp.stop()
+    def play_next_at_end(self) -> bool:
+        """A song played to its end (loop off): start the next one as F2 does, except after the last row with shuffle off.
+        True if one is starting, which updates Discord itself."""
+        table = self.query_one(SongsView)
+        if self.app.cf.shuffle:
+            moving_on = table.row_count > 0
+        else:
+            moving_on = table.cursor_row < table.row_count - 1 # F2 on the last row plays it again
+        if moving_on:
+            self.action_next()
+        return moving_on
     @work(thread=True) # a library import can hold the database for seconds
     def count_event(self, event: PlayCounted | Completed | Listened):
         try:
