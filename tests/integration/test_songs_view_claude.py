@@ -1,6 +1,7 @@
 from unittest.mock import PropertyMock, call, patch
 
 import pytest
+import requests
 from textual.widgets import Label
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
@@ -190,17 +191,37 @@ class TestSongsViewRowSelection:
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
                 assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
-    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
-        # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
-        # matches parse_lyrics's regex, so LyricsView legitimately ends up
-        # with zero parsed lines -- this is the app's existing scoped-out
-        # behavior (no plain-lyrics display, synced-only), not a bug.
+    async def test_a_lyrics_timeout_shows_no_lyrics_and_keeps_playing(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = True
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", side_effect=requests.Timeout("lrclib.net took too long")):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                fake_ap.play.assert_called_once()
+                lyrics_view = app.query_one(LyricsView)
+                assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.NOT_FOUND]
+                assert app.is_running
+    async def test_plain_lyrics_are_shown_as_they_are_when_there_are_no_synced_ones(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        # LRCLIB's plainLyrics fallback has no [mm:ss.xx] markers. "[Chorus]" must show as
+        # text, not be read as Textual markup, and the blank line between verses stays.
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
 
         real_cf.lrc = True
-        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="just plain text\nno timestamps here"):
+        plain = "First verse line\nSecond verse line\n\n[Chorus]\nChorus line\n"
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=plain):
             app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
             async with app.run_test() as pilot:
                 view = app.query_one(SongsView)
@@ -212,7 +233,14 @@ class TestSongsViewRowSelection:
                 await pilot.pause()
 
                 lyrics_view = app.query_one(LyricsView)
-                assert lyrics_view.lyrics == []
+                labels = list(lyrics_view.query(Label))
+                assert [str(label.content) for label in labels] == ["First verse line", "Second verse line", " ", "[Chorus]", "Chorus line"]
+                assert lyrics_view.lyrics == []  # nothing to time against
+
+                lyrics_view.update_time(30.0)  # playback ticks leave plain lyrics alone
+                await pilot.pause()
+                assert lyrics_view.current_index == -1
+                assert not any(label.has_class("present") for label in labels)
     async def test_row_selection_with_synced_lyrics_shows_each_timed_line(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         real_cf.lrc = True
         song = make_song(1)

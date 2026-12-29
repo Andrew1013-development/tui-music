@@ -143,30 +143,37 @@ class SongsView(SongTable):
         if not self.app.cf.lrc: # the user turned lyrics off: send nothing to lrclib.net
             self.app.call_from_thread(lyrics_view.update_lyrics, [], LyricsView.OFF)
             return
-        parsed_lyrics = []
+        parsed_lyrics, plain_lyrics = [], []
         try:
             raw_lyrics = LRC.get_lyrics(song.title, song.artist, song.album, song.duration)
             parsed_lyrics = LRC.parse_lyrics(raw_lyrics)
+            if not parsed_lyrics and raw_lyrics.strip(): # LRCLIB has only plain lyrics for this song
+                plain_lyrics = raw_lyrics.strip().splitlines()
         except Exception as e:
             logger.debug(e)
-        self.app.call_from_thread(lyrics_view.update_lyrics, parsed_lyrics)
+        self.app.call_from_thread(lyrics_view.update_lyrics, parsed_lyrics, plain=plain_lyrics)
         
 class LyricsView(VerticalScroll):
     NOT_FOUND = "No lyrics found."
     OFF = "Lyrics are off. Turn on LRCLIB in Settings to fetch them."
 
     current_index: reactive[int] = reactive(-1)
-    lyrics: list[LRCLyric] = []
+    lyrics: list[LRCLyric] = [] # synced lines, highlighted as the song plays
+    plain: list[str] = [] # shown as they are when there are no synced lines
     empty_message: str = NOT_FOUND
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
     def compose(self) -> ComposeResult:
-        if len(self.lyrics) == 0:
-            yield Label(self.empty_message)
-        else:
+        # markup off: lyrics such as "[Chorus]" are text, not Textual markup
+        if self.lyrics:
             for line in self.lyrics:
-                yield Label(line.lyric, classes="lyrics_label upcoming")
+                yield Label(line.lyric, markup=False, classes="lyrics_label upcoming")
+        elif self.plain:
+            for line in self.plain:
+                yield Label(line or " ", markup=False, classes="lyrics_label plain") # " " keeps the blank line between verses
+        else:
+            yield Label(self.empty_message)
     def update_time(self, current_time: float):
         active_index = -1
         for line in self.lyrics:
@@ -175,8 +182,9 @@ class LyricsView(VerticalScroll):
             active_index = line.index
         if self.current_index != active_index:
             self.current_index = active_index
-    async def update_lyrics(self, lyrics: list[LRCLyric], empty_message: str = NOT_FOUND):
+    async def update_lyrics(self, lyrics: list[LRCLyric], empty_message: str = NOT_FOUND, plain: list[str] | None = None):
         self.lyrics = lyrics
+        self.plain = plain or []
         self.empty_message = empty_message
         self.current_index = -1
         

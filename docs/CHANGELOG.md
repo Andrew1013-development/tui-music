@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 ### Added
+- Plain lyrics from LRCLIB show in the lyrics view when a song has no synced lyrics. They aren't highlighted as the song plays, since they have no timing. Lines such as "[Chorus]" show as written.
 - Database upgrades: schema changes ship as numbered migrations, and `database.db` is backed up to `database.db.bak-v<version>` before each upgrade.
 - Statistics shows your total listening time: wall-clock time spent playing, so pauses and seeks add nothing. It counts from this version on; earlier listening isn't known.
 
@@ -17,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings' Update runs in the background, like Import, so the app stays responsive.
 
 ### Fixed
+- A lyrics request to LRCLIB gives up after 5 seconds to connect or 10 to answer, instead of waiting forever on a server that stops responding. The lyrics view then says no lyrics were found.
 - The Discord Rich Presence and LRCLIB switches in Settings are respected. With them off, nothing connects to Discord and nothing is sent to lrclib.net. Turning Rich Presence on or off takes effect at once; the lyrics switch applies from the next song.
 - Discord Rich Presence updates only when playback changes (a new song, pause, resume, seek, loop or end), at most once every 4 s, instead of about 60 times a second. A pause now shows as paused, and the progress bar follows seeks.
 - Playlist durations add up song lengths.
