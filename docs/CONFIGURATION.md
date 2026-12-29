@@ -14,8 +14,8 @@ TUIMusic keeps its settings in `config.toml`, in the folder it runs from (see [I
 | `playback` | `volume` | `100` | Volume, 0 to 100. |
 | `playback` | `volume_interval` | `5` | Volume step for `-` and `+`, 1 to 50. |
 | `playback` | `playback_interval` | `10` | Seconds skipped by rewind (`1`) and fast forward (`2`), 1 to 60. |
-| `playback` | `loop` | `false` | Loop the current song (`F3`). Applied at launch. |
-| `playback` | `shuffle` | `false` | Shuffle (`F4`). On: `F2` picks the next song from the songs list (a search narrows it) by `shuffle_algorithm`, and `F1` steps back through the songs played. Off: `F2` and `F1` move one row. A song that ends does not start another either way. |
+| `playback` | `loop` | `false` | Loop the current song (`F3`): a song that ends plays again instead of the next one. Applied at launch. |
+| `playback` | `shuffle` | `false` | Shuffle (`F4`). On: `F2` picks the next song from the songs list (a search narrows it) by `shuffle_algorithm`, and `F1` steps back through the songs played. Off: `F2` and `F1` move one row. A song that ends starts the next one as `F2` would (unless `loop` is on): with shuffle on, playback goes on until you stop it; with shuffle off, it stops after the last row of the songs list. |
 | `playback` | `shuffle_algorithm` | `0` | How shuffle picks. `0` Balanced: every song once before any repeats, with each artist's songs spread evenly through the pass. `1` True Random: any song every time, so one can repeat at once. `2` Never repeat: every song once before any repeats, in plain random order. |
 | `online` | `rich_presence` | `false` | Show the current song on your Discord profile. Off means nothing connects to Discord. |
 | `online` | `lrc` | `false` | Download lyrics from lrclib.net. Off means nothing is sent there. Applies from the next song. |

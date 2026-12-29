@@ -163,14 +163,28 @@ class MainScreen(Screen):
             self.post_message(AppExit()) # the orchestrator saves the session first
     def track_playback(self):
         ap = self.app.ap
+        ended = False
         # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
             if isinstance(event, Completed): # Discord's progress bar runs on timestamps, so move it when the pass ends
                 if ap.active:
                     self.app.rp.seek(ap.current_time) # looped back to the start
                 else:
-                    self.app.rp.stop()
+                    ended = True
             self.count_event(event)
+        if ended and not self.play_next_at_end():
+            self.app.rp.stop()
+    def play_next_at_end(self) -> bool:
+        """A song played to its end (loop off): start the next one as F2 does, except after the last row with shuffle off.
+        True if one is starting, which updates Discord itself."""
+        table = self.query_one(SongsView)
+        if self.app.cf.shuffle:
+            moving_on = table.row_count > 0
+        else:
+            moving_on = table.cursor_row < table.row_count - 1 # F2 on the last row plays it again
+        if moving_on:
+            self.action_next()
+        return moving_on
     @work(thread=True) # a library import can hold the database for seconds
     def count_event(self, event: PlayCounted | Completed | Listened):
         try:
