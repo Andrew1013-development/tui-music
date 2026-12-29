@@ -1,0 +1,145 @@
+# Performance plan: the song list with thousands of songs
+
+Drafted 2026-12-29 (build 387). Status: **measured, not started**. Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+
+## The complaint
+
+The songs list (and some other screens) scroll with jitter and lag once the library has thousands of songs.
+
+## How it was measured
+
+`scripts/bench_song_list.py` runs the real `TUIMusic` in a temp folder (your `database.db` and `config.toml` are never touched), seeded with N synthetic songs, 12 per album, with fake audio that reports a song playing. It:
+
+- scrolls the songs table one mouse-wheel step every 1/60 s, idle and while a song plays, while a 100 Hz probe timer records how late the event loop runs it. A late tick is a stall the user sees as a freeze or a jump.
+- counts the garbage collector's pauses (`gc.callbacks`).
+- renders each frame into the bytes a terminal would receive. Headless runs skip that step, so the script does it itself to count them.
+- times a search keystroke, clearing the search, a full `"songs"` refresh, and the Down key held at 30 Hz.
+- `--patch` applies one experiment so its gain can be measured: `no-album-grid` (Albums grid left empty), `gc-freeze` (`gc.freeze()` after startup), `slow-ui` (playback bar at 4 Hz instead of 60 Hz).
+
+```powershell
+python scripts/bench_song_list.py --songs 5000 --steps 120
+python scripts/bench_song_list.py --songs 5000 --steps 120 --patch no-album-grid --patch gc-freeze
+python scripts/bench_song_list.py --songs 5000 --profile "scroll playing"
+```
+
+A full run takes 30–60 s at 5,000 songs. Timings vary by about ±30% between runs on the same machine, so compare medians of a few runs, not single numbers.
+
+**What it can't see.** It measures the app's own work: the event loop, layout, rendering and the garbage collector. It does not measure the terminal drawing what it receives (Windows Terminal, conhost, VS Code). Before closing this work, check the real terminal by hand (step 0.2).
+
+## Baseline (Windows 11, Python 3.14, Textual 8.2.8)
+
+| | 1,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Widgets on the main screen | 669 | 2,334 | 4,419 |
+| Objects the garbage collector tracks | 222k | 408k | 665k |
+| Scrolling, worst stall | 15 ms | 80–106 ms | 173–225 ms |
+| Scrolling, frame work per step (wall ÷ steps − 16.7 ms) | ~11 ms | ~5–6 ms | ~6–7 ms |
+| Garbage-collector pause, worst | 42 ms | 79–137 ms | 154–449 ms |
+| Search, one keystroke | — | 433 ms | 1,493 ms |
+| Clearing the search | — | 818 ms | 3,584 ms |
+| Full `"songs"` refresh (`DatabaseUpdate("songs")`) | — | 163 ms | 693 ms |
+| Down key held, worst stall | — | 19 ms | 400 ms |
+| Playing, nothing touched: frames to the terminal | — | 60 /s, 35 KiB/s | 54 /s, 32 KiB/s |
+| Bytes to the terminal per scroll step | 11.8 KiB | 11.9–13.6 KiB | 11.6–13.0 KiB |
+
+Your local library (176 songs, 15 albums) doesn't show these problems. They grow with the number of songs and albums.
+
+## Findings, worst first
+
+### 1. Garbage-collector pauses freeze the whole app
+
+Every stall over 50 ms in the runs above coincides with a generation-2 collection. Python's cyclic collector walks every tracked object, and the app keeps hundreds of thousands of them alive: `Song` dataclasses, a `Content` per DataTable cell, DataTable row and render caches, and the album widgets. A pause grows with the library: 42 ms at 1,000 songs, about 100 ms at 5,000 and up to 449 ms at 10,000. A first, unrealistic run with 5,000 one-song albums had 2.6 million objects and pauses of 830–940 ms.
+
+- **Experiment:** `gc.freeze()` once startup has finished (`--patch gc-freeze`, with the Albums grid also empty) brought the worst stall while playing and scrolling from 57 ms to 12 ms.
+- **Cause in code:** none of it is a leak. It is how much is kept alive (findings 3 and 4) plus a collector that has to walk all of it.
+
+### 2. The playback bar repaints 60 times a second
+
+`MainScreen.update_ui` runs at `UPDATE_INTERVAL = 1 / 60` (`app/ui/main.py`). While a song plays, it calls `ProgressBar.update` and `Label.update` on every tick, and `LyricsView.update_time` even when paused. The time label changes once a second and the bar moves one cell every few seconds, but each update makes a frame.
+
+- **Measured:** with nothing being touched, the app sends 60 frames a second to the terminal (35 KiB/s). At 4 Hz (`--patch slow-ui`) that drops to 5.3 frames a second (2.6 KiB/s).
+- **Why it matters for scrolling:** these frames compete with the scroll frames for the event loop and for the terminal. The headless numbers can't show how much of the felt jitter is the terminal drawing 60 frames a second. Step 0.2 checks that.
+
+### 3. Searching and refreshing rebuild every row
+
+`SongsView.update_view` (`app/ui/pages/songs.py`) runs on every keystroke and every `"songs"` refresh. It clears the DataTable and calls `add_row` for every song, with three `Content` objects per row. On every search it also calls `self.log(...)` once per song.
+
+- **Measured:** the fuzzy match is cheap. `Matcher.match` over 5,000 songs × 3 fields takes 20 ms, and highlighting the hits 12 ms. The rest of the 433 ms per keystroke and 818 ms per clear is the table rebuild, and it grows faster than the library (3.6 s to clear at 10,000).
+- Each keystroke runs it again, so typing "night" rebuilds the table five times.
+
+### 4. The Albums tab mounts every album at startup
+
+`AlbumsGrid` (`app/ui/pages/albums.py`) composes one `AlbumsWidget` per album, about 5 widgets each, while its tab is still hidden. At 417 albums that is about 2,100 of the 2,334 widgets on the main screen. With 5,000 one-song albums it was 25,000.
+
+- **Measured, at 5,000 songs:** with the grid empty (`--patch no-album-grid`), widgets drop from 2,334 to 249, tracked objects from 408k to 215k, the worst scrolling stall from about 100 ms to 22–57 ms, and a search keystroke from 433 ms to 295 ms.
+- Textual walks the DOM for style updates, focus changes, layout and hover, so every operation on the screen pays for widgets the user can't see.
+
+### 5. Each scroll step repaints the whole table
+
+Each wheel step sends about 12 KiB to the terminal, because every visible row moves. At 60 steps a second that is about 500 KiB/s. This is how Textual draws scrolling, so the app can't remove it. It can avoid sending more frames on top (finding 2) and keep each step's own work small. That work is about 5–6 ms per step at 5,000 songs, measured as wall time minus the 16.7 ms between steps.
+
+### 6. Everything is logged at DEBUG
+
+`main.py` calls `logging.basicConfig(level=logging.DEBUG, …)` with a file handler and a `TextualHandler`, and never applies `cf.logging_level`, which Settings already lets you change. Everything goes to `tuimusic.log`: urllib3 connection lines, one `logger.info` per lyric line in `LRC.parse_lyrics`, and the orchestrator logging every message it handles. This wasn't measured on its own. `DEFECT_REPORT.md` A3 records the log reaching 19 MB before the Discord fix.
+
+### 7. Intermittent startup crash: `NoMatches` on `#album_songs`
+
+While benchmarking with 5,000 songs, the app crashed in `AlbumsDetails.on_mount` (`query_one("#album_songs")` found nothing) in 3 of 5 runs, and in 1 of 5 when the benchmark waited 2.5 s before its first input. A script that only started the app and counted widgets never crashed (0 of 12). A `TabbedContent` `ValueError: No Tab with id …` also appeared in the same tracebacks. It's not diagnosed, but it looks like a mount-order race on a screen with thousands of widgets that are still mounting. Phase 3 (lazy Albums) may remove it. If it doesn't, investigate it on its own. The benchmark now prints the traceback when the app crashes.
+
+## Plan
+
+Ordered by gain per effort. Every phase: measure before and after with `scripts/bench_song_list.py --songs 5000` and `--songs 10000` (median of 3 runs), keep the full test suite green, and record the numbers in the commit message and in the table at the end of this file.
+
+### Phase 0: confirm and set targets (no code)
+
+- 0.1 Ask the owner for the size of the library that lags (songs and albums), the terminal it runs in, and whether the lag is worse while a song plays. Reseed the benchmark to match (`--songs`, `--per-album`).
+- 0.2 In that terminal, scroll the song list with a large library (copy a seeded `database.db` from a benchmark run into an isolated data folder, as the `verify-tui-music` skill does, never the repo root): once idle, and once while playing. Run it again after Phases 1 and 2.
+- 0.3 Targets at 10,000 songs: worst scrolling stall under 50 ms; no frames to the terminal while nothing changes, beyond one per second for the clock; a search keystroke under 150 ms; clearing the search under 300 ms.
+
+### Phase 1: stop the 60 Hz repaint (small)
+
+- `PlaybackInfo.update_progress` updates the time label only when the displayed second changes, and the bar only when its value has moved by at least one cell's worth of the song. Keep the 60 Hz timer only if something truly needs it. Otherwise run `update_ui` at 4 Hz, the same rate as `track_playback`.
+- `LyricsView.update_time` runs only while the lyrics view is showing and synced lyrics are loaded.
+- Tests: the time label and bar still advance (existing playback tests), and a test that a tick within the same second doesn't call `Label.update`.
+- Expect: idle playing from 60 frames/s to 1–4.
+
+### Phase 2: rein in the garbage collector (small)
+
+- After the main screen has mounted and loaded the library, call `gc.collect()` then `gc.freeze()`. That moves the long-lived objects into the permanent generation, so collections stop walking them. Freeze again after large refreshes (an import, or `"all"`).
+- Alternative or addition: raise the generation-2 threshold (`gc.set_threshold`) so full collections are rarer.
+- Risk: frozen objects that later become garbage are only freed after `gc.unfreeze()`. With freezes only at those points, the leak is bounded by one library's worth of rows. Check memory before and after a few imports.
+- Expect: GC stalls under 20 ms at 5,000 and 10,000 songs.
+
+### Phase 3: lazy Albums grid (medium)
+
+- Build the grid the first time the Albums tab is shown (`TabbedContent.TabActivated`, or the pane's `on_show`), not at startup. While it's hidden, a `"albums"` refresh only marks it stale.
+- Make each album one widget that renders its name, artist and year itself (`render()`), instead of about 5 nested widgets. Optionally show the first N albums and load more as the grid scrolls.
+- Re-check finding 7 after this phase.
+- Tests: the albums tests in `tests/integration/` (opening an album, keyboard navigation), plus "the grid isn't built until the tab is shown".
+- Expect: about 250 widgets on the main screen whatever the library size, and the stall and search gains measured with `--patch no-album-grid`.
+
+### Phase 4: cheaper search and refresh (medium)
+
+- Debounce the search box (about 150 ms after the last keystroke) and drop the per-song `self.log`.
+- Score in a thread worker (`@work(thread=True, exclusive=True)`), then apply the result on the main thread, so a keystroke never blocks scrolling.
+- Stop rebuilding the whole table when nothing it shows changed. Keep a `Song` → row cache, so a cleared search doesn't rebuild 10,000 rows' `Content` objects. A full `"songs"` refresh after an import can diff by song id and add or remove only what changed.
+- Expect: a keystroke under 150 ms and a clear under 300 ms at 10,000 songs. If the DataTable rebuild alone still misses those targets, go to Phase 5.
+
+### Phase 5 (decide after Phase 4): a virtual song list
+
+DataTable keeps every row and its cells as objects, and it rebuilds them to filter. A song list that uses Textual's line API (a `ScrollView` whose `render_line` draws row *y* straight from a `list[Song]`) holds only the list. Filtering becomes reassigning a list, a refresh becomes replacing it, and the work per frame depends on the rows on screen, not the size of the library. The cost is re-implementing what `SongTable` gets from DataTable: the cursor, keeping the cursor across refreshes, column widths, the fixed first column, mouse selection and `update_song`. The album and playlist tables stay on DataTable. Only take this on if Phases 1–4 miss the targets in 0.3.
+
+### Phase 6: logging (small)
+
+- Apply `cf.logging_level` at startup and when it changes in Settings. Default to INFO, and set `urllib3` to WARNING.
+- `LRC.parse_lyrics`: drop the per-line `logger.info`.
+
+### Phase 7: verify and record
+
+- Benchmark table filled in below. The real terminal checked again (0.2). Full suite and `tests/formal` green. Update `docs/ROADMAP.md` and `docs/CHANGELOG.md`.
+
+## Results
+
+| Phase | Commit | 5,000 songs: worst stall / search / clear | 10,000 songs: worst stall / search / clear |
+|---|---|---|---|
+| Baseline | `af3c8c8` | 106 ms / 433 ms / 818 ms | 225 ms / 1,493 ms / 3,584 ms |

@@ -65,6 +65,7 @@ Release:
 - [x] Statistics shows the real listening time. It is tracked per song from migration 0003 on; listening from before it is not known.
 - [ ] `CHANGELOG.md` has no entries.
 - [ ] `pylast` and `watchfiles` are required but not used yet.
+- [ ] Large libraries scroll with stalls and searches take seconds: garbage-collector pauses, a 60 Hz playback-bar repaint, full table rebuilds and an Albums grid mounted at startup. Measured and planned in `docs/PERFORMANCE_PLAN.md` (benchmark: `scripts/bench_song_list.py`). Fix, 3–6 (more if the virtual song list in Phase 5 is needed).
 
 ### Proposed changes to the order (owner to decide)
 These are suggestions from the 2026-12-29 audit. Nothing has been moved yet.
