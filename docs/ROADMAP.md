@@ -1,55 +1,116 @@
 # Roadmap
 
+Last audited on 2026-12-29 (build 387) against the `library-controller` branch. Each open item says what is left. Effort is in focused dev-days, tests included.
+
+Status: `[x]` done · `[~]` partly done · `[ ]` not started
+
 ## Near future - v1.0.0 (initial release)
+
 Revision 10 (work-in-progress):
-- [ ] Online integrations - in progress
-    - [ ] Discord Rich Presence - in progress
-    - [ ] LRCLIB (lyrics) - in progress
-    - [ ] last.fm (scrobbling)
-    - [ ] ListenBrainz (scrobbling)
-    - [ ] MusicBrainz (metadata)
-- [ ] Now Playing screen
-- [ ] Queues
+- [x] (Database) Data layer rework, see `PLAN.md`: stdlib `sqlite3` migrations tracked with `PRAGMA user_version` (with backups), albums keyed by name and album artist, play counting by listening time (the last.fm rule), one `MainScreen`, and `LibraryController` owning every write. Left: Phase 7 (verify and record).
+- [~] Online integrations
+    - [~] Discord Rich Presence. Works, but runs even when `rich_presence` is off, sends an update on every UI tick (60 Hz; Discord accepts about one per 15 s), and pause and resume do nothing. Fix, 1–1.5.
+    - [~] LRCLIB (lyrics). Fetching and synced parsing work. Left: honour the `lrc` flag, add a request timeout, show plain lyrics, cache results and scroll to the current line. Fix, 1.5–2.5.
+    - [ ] last.fm (scrobbling). Stub only. Scrobble on `PlayCounted` from `PlayTracker`, send now-playing, and keep an offline queue shared with ListenBrainz. The API key and secret are committed in `app/core/online/last_fm.py`. Rotate them and load them from outside the source. 3–5.
+    - [ ] ListenBrainz (scrobbling). Stub only. Needs a user token and a submit call, reusing the last.fm queue. 1–1.5.
+    - [ ] MusicBrainz (metadata). Stub only. Decide what it fetches (tags, AcoustID, cover art) before building it. Plan, then 3–5.
+- [ ] Now Playing screen. Depends on queues. 2–3.
+- [ ] Queues. `PlaybackQueue` is a stub and "Add to queue" does nothing. A song that ends does not advance to the next one, and F1 and F2 only move the cursor on the Songs tab. Shuffle, Now Playing and resume all depend on this, so build it first. 4–6.
 
 Revision 11:
-- [ ] (UI) Loading screen - in progress
-- [ ] Search on albums, artists
-- [ ] Shuffling algorithms
-- [ ] Playlist export to M3U
-- [ ] Configuration export
+- [~] (UI) Loading screen. Waits 2.5 s and does nothing else. Run startup work here: migrations, config checks, and the `library_update` setting. 1–2.
+- [ ] Search on albums, artists. The Artists page is a placeholder and the Genres tab is disabled, so the Artists page comes first. 3–4.5.
+- [ ] Shuffling algorithms. F4 changes `cf.shuffle`, but nothing reads it. `app/core/shuffle.py` holds empty stubs. 1–2.
+- [ ] Playlist export to M3U (consider import too). 0.5–1.5.
+- [ ] Configuration export. 0.5–1.
 
 Revision 12:
-- [ ] (Database) Migration to SQLAlchemy + Alembic
-- [ ] (Database) Proper support for async operations / threaded workers
-- [ ] (UI) Modals - in progress
-- [ ] (UI) Design language
+- [x] ~~(Database) Migration to SQLAlchemy + Alembic~~. Replaced by the stdlib migrations in `PLAN.md`. The owner ruled out an ORM on 2026-12-19.
+- [~] (Database) Proper support for async operations / threaded workers. Import, update and play counting run in thread workers, and `LibraryController` is safe on any thread. Left: close connections (`DEFECT_REPORT.md` A10), and consider WAL mode and a busy timeout. 0.5–1.
+- [~] (UI) Modals. Properties, create and edit playlist, add to playlist, context menu and quit exist. Left: confirm before reset, delete a playlist, remove a song from a playlist. 2–3.
+- [ ] (UI) Design language. Plan, then apply. 4–7.
 
 Revision 13:
-- [ ] Metadata editor
+- [ ] Metadata editor. Write tags with mutagen and re-resolve album identity through the controller. 5–8.
 
 Revision 14:
-- [ ] (UI) First setup section - in progress
-- [ ] Unit testing
-- [ ] Songs download (yt-dlp + Spotify API)
+- [~] (UI) First setup section. The happy path works. Milestones M1–M7 in `FIRST_SETUP_PLAN.md` are open. S1 (setup music keeps playing in the main app) and S2 (a bad `config.toml` stops startup) must be fixed before any release. 4–7.
+- [~] Unit testing. 305 tests across unit, integration and a Hypothesis suite, run in CI on Ubuntu and Windows. Left: `presence`, `lrc` and `audio`. 1–2.
+- [ ] Songs download (yt-dlp + Spotify API). Plan first. Downloading carries legal and terms-of-service risk, and Spotify's API supplies no audio. Consider leaving it out of 1.0, or only importing a URL the user gives. 5–10.
 
 Revision 15:
-- [ ] End-to-end testing
-- [ ] Audio EQs support
-- [ ] CLI Interface
+- [~] End-to-end testing. The `verify-tui-music` skill and the real-app pilot tests exist. `pytest-textual-snapshot` is installed but unused. Left: snapshot tests and real-app journeys in CI. 2–4.
+- [ ] Audio EQs support. `just_playback` has no DSP, so this needs a new audio backend (miniaudio, mpv or GStreamer). Gapless playback, crossfade and ReplayGain need the same backend. Plan, then 8–15.
+- [ ] CLI Interface. 2–4.
 
-Revision 16: 
-- [ ] Animations 
-- [ ] Distribution with pip / pipx 
-- [ ] Expanded commands on Keyboard Pallete 
-- [ ] Documentation
+Revision 16:
+- [ ] Animations. 1–3.
+- [ ] Distribution with pip / pipx. Needs a `pyproject.toml` and a package name other than `app`. `database.db`, `config.toml` and `tuimusic.log` must move from the working directory to per-user data folders, with a migration for existing files. 3–5.
+- [ ] Expanded commands on Keyboard Palette. There are no command providers yet, and `h` shows "Help menu will be implemented soon". 1–2.
+- [~] Documentation. `docs/` covers architecture, configuration, schema, shortcuts and themes. Left: bring it up to date for 1.0. 2–4.
 
 Revision 17:
-- [ ] OS-specific integrations (media keys, notification centers, etc.)
-- [ ] Album art / cover art display (platform-dependent)
+- [ ] OS-specific integrations (media keys, notification centers, etc.). MPRIS on Linux, SMTC on Windows, Now Playing on macOS. 7–11.
+- [ ] Album art / cover art display (platform-dependent). For example `textual-image`, with sixel and kitty support and a half-block fallback. 2–4.
+
+Release:
+- [ ] v1.0.0 release candidate: bug bash, changelog, version bump. 3–5.
+
+### Not on the roadmap yet (found in the audit)
+- [x] Reverse `test_row_selection_with_synced_lyrics_currently_shows_no_lines` in `tests/integration/test_songs_view_claude.py`. It is now `test_row_selection_with_synced_lyrics_shows_each_timed_line` and checks that the timed lines are displayed.
+- [ ] Restore or replace `utils/update_version.py`. It was deleted, but `_defaults()` in `app/core/config.py` and `CLAUDE.md` still say to copy build info from it.
+- [ ] `CLAUDE.md` still points to the deleted `scripts/run_app.*`.
+- [ ] `.github/workflows/formal.yml` runs the whole suite instead of `tests/formal`, and its step is labelled "Python 3.10".
+- [ ] The About page lists old library and Python versions.
+- [ ] Statistics shows "Listening time: ? hours".
+- [ ] `CHANGELOG.md` has no entries.
+- [ ] `pylast` and `watchfiles` are required but not used yet.
+
+### Proposed changes to the order (owner to decide)
+These are suggestions from the 2026-12-29 audit. Nothing has been moved yet.
+- Build queues first in Revision 10, because shuffle, Now Playing, auto-advance and resume depend on them.
+- Move MusicBrainz to Revision 13, next to the metadata editor.
+- Pull first-setup fixes S1, S2 and S5 into Revision 10.
+- Decide the audio backend during Revision 12, before Revision 15 needs it.
+- Move pip / pipx distribution earlier, before anyone else has data files in the old locations.
+- Leave songs download out of 1.0.
+
+### Estimates (2026-12-29)
+Remaining work is about 73–131 dev-days, roughly 100 at the midpoint. A typical revision is about 12 dev-days. Revisions 10, 14 and 15 are about twice that. Build numbers count days since 2025-12-07.
+
+| Pace | Revision 10 | v1.0.0 |
+|---|---|---|
+| Focused (~4 dev-days a week) | late Jan to mid Feb 2027 (build ~411–430) | May to Aug 2027 (build ~514–616) |
+| Part-time (~2 dev-days a week) | Feb to Mar 2027 (build ~436–474) | Sep 2027 to Mar 2028 |
+| Past pattern (~1.2 dev-days a week) | Mar to May 2027 (build ~468–532) | Feb 2028 to Jan 2029 |
+
+The ranges are widest for Revisions 12, 15 and 17. Three decisions are still open: the audio backend, the design language, and whether songs download stays.
 
 ## Distant future - v1.0.x
 - [ ] Auto-update mechanism
-- [ ] Alembic for schema migrations
+- [x] ~~Alembic for schema migrations~~. Replaced by the stdlib migrations in `PLAN.md`.
+
+### Ideas from other players (not scheduled)
+- Watch-folder auto-rescan (Dopamine, foobar2000, MusicBee). `watchfiles` is already a dependency.
+- Smart playlists from rules such as plays, completions and year (Dopamine, MusicBee, Apple Music, foobar2000).
+- Query-syntax search such as `artist:x year>2010` (cmus, foobar2000).
+- Favorites, love and ratings, optionally synced to last.fm (kew, Dopamine, MusicBee).
+- Year-in-review listening stats (Spotify Wrapped, Apple Music Replay, last.fm).
+- Local `.lrc` sidecar and embedded lyrics before going online (rmpc, kew).
+- Auto-resume of the last queue and position (kew, Musicolet). The `resume` setting exists but nothing uses it.
+- Multiple queues (Musicolet).
+- Run a user script on song change (cmus, ncmpcpp, rmpc).
+- Remote control from another terminal or a daemon (cmus, MPD with rmpc or ncmpcpp, termusic, musikcube).
+- Play-by-search from the command line, such as `tuimusic nirvana` (kew).
+- Gapless playback, ReplayGain and crossfade (kew, foobar2000, MusicBee, Plexamp). Needs the new audio backend.
+- Spectrum visualizer (kew, ncmpcpp, Winamp). Needs the new audio backend.
+- Themes generated from album art colours (kew, Plexamp).
+- Tag editor that fetches lyrics and covers (termusic, MusicBrainz Picard, foobar2000).
+- Internet radio streams (cmus, Strawberry, foobar2000).
+- Library radio and auto-DJ (Plexamp, MusicBee, Spotify Radio).
+- Podcasts (termusic).
+- Sleep timer and A-B repeat (Musicolet, Poweramp, VLC).
+- Configurable, vim-style keymap (cmus, ncmpcpp, rmpc, termusic).
 
 # Historical changelog
 Revision 8 (Build 27):
