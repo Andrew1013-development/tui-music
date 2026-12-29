@@ -1,6 +1,19 @@
+from importlib.metadata import PackageNotFoundError, version
+from platform import python_version
+
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll, VerticalGroup
 from textual.widgets import Static, Markdown
+
+# distribution names, as pip knows them
+LIBRARIES = ("textual", "rich", "mutagen", "just_playback", "toml", "pypresence", "pylast", "yt-dlp")
+
+def installed_version(name: str) -> str:
+    """The installed version of a distribution, read at runtime so the About page never goes stale."""
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return "not installed"
 
 class AboutPage(VerticalScroll):
     def compose(self) -> ComposeResult:
@@ -12,17 +25,11 @@ class AboutPage(VerticalScroll):
         yield Static("Credits")
         with VerticalGroup():
             yield Static("Designed, Developed and Tested by Andrew1013")
-            yield Static("Built with Python 3.13.11")
+            yield Static(f"Running on Python {python_version()}", id="python_version")
         yield Static("Libraries")
         with VerticalGroup():    
-            yield Static("Textual 6.8.0")
-            yield Static("Rich 14.2.0")
-            yield Static("mutagen 1.47.0")
-            yield Static("just_playback 0.1.8")
-            yield Static("toml 0.10.2")
-            yield Static("pypresence 4.6.1")
-            yield Static("pylast 7.0.0")
-            yield Static("yt-dlp 2025.12.8")
+            for name in LIBRARIES:
+                yield Static(f"{name} {installed_version(name)}", classes="library")
             yield Static("LRCLIB")
         with VerticalGroup():
             yield Static("Inspiration")

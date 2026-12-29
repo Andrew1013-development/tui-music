@@ -61,7 +61,7 @@ Release:
 - [x] Drop the references to the deleted `utils/update_version.py`. The build info now lives only in `_defaults()` in `app/core/config.py`, and you bump it by hand.
 - [x] Drop `CLAUDE.md`'s pointer to the deleted `scripts/run_app.*`.
 - [x] `.github/workflows/formal.yml` now runs only `tests/formal`, and its setup step is labelled "Python 3.14".
-- [ ] The About page lists old library and Python versions.
+- [x] The About page now reads library and Python versions at runtime, so they can't go stale.
 - [ ] Statistics shows "Listening time: ? hours".
 - [ ] `CHANGELOG.md` has no entries.
 - [ ] `pylast` and `watchfiles` are required but not used yet.

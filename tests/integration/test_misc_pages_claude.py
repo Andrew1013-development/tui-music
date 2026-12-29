@@ -1,4 +1,7 @@
-from app.ui.pages.about import AboutPage
+from importlib.metadata import version
+from platform import python_version
+
+from app.ui.pages.about import LIBRARIES, AboutPage, installed_version
 from app.ui.pages.statistics import StatisticsPage
 
 
@@ -10,6 +13,13 @@ class TestAboutPage:
             # real_cf's temp config.toml (see tests/integration/conftest.py)
             # uses build = {version: v0.0.1, revision: 10, number: 291, flag: A}
             assert version.content == "Version v0.0.1 (Revision 10, Build 291-A)"
+    async def test_versions_are_read_from_the_installed_packages(self, make_harness_app, fake_db, real_cf):
+        app = make_harness_app(AboutPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            assert app.query_one("#python_version").content == f"Running on Python {python_version()}"
+            assert [str(s.content) for s in app.query(".library")] == [f"{name} {version(name)}" for name in LIBRARIES]
+    def test_a_missing_package_shows_not_installed(self):
+        assert installed_version("no-such-package-tuimusic") == "not installed"
 
 
 class TestStatisticsPage:
