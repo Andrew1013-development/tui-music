@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 ### Added
+- Plain lyrics from LRCLIB show in the lyrics view when a song has no synced lyrics. They aren't highlighted as the song plays, since they have no timing. Lines such as "[Chorus]" show as written.
 - Database upgrades: schema changes ship as numbered migrations, and `database.db` is backed up to `database.db.bak-v<version>` before each upgrade.
 - Statistics shows your total listening time: wall-clock time spent playing, so pauses and seeks add nothing. It counts from this version on; earlier listening isn't known.
 
