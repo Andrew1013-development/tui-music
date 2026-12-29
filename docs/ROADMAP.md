@@ -34,7 +34,7 @@ Revision 13:
 - [ ] Metadata editor. Write tags with mutagen and re-resolve album identity through the controller. 5–8.
 
 Revision 14:
-- [~] (UI) First setup section. The happy path works. Milestones M1–M7 in `FIRST_SETUP_PLAN.md` are open. S1 (setup music keeps playing in the main app) and S2 (a bad `config.toml` stops startup) must be fixed before any release. 4–7.
+- [x] (UI) First setup section. Milestones M1–M7 of `FIRST_SETUP_PLAN.md` are done (2026-12-29), S1 and S2 included. Data files still live in the folder TUIMusic is started from (D1, documented in `INSTALLATION.md`). 4–7.
 - [~] Unit testing. 305 tests across unit, integration and a Hypothesis suite, run in CI on Ubuntu and Windows. Left: `presence`, `lrc` and `audio`. 1–2.
 - [ ] Songs download (yt-dlp + Spotify API). Plan first. Downloading carries legal and terms-of-service risk, and Spotify's API supplies no audio. Consider leaving it out of 1.0, or only importing a URL the user gives. 5–10.
 
@@ -70,7 +70,7 @@ Release:
 These are suggestions from the 2026-12-29 audit. Nothing has been moved yet.
 - Build queues first in Revision 10, because shuffle, Now Playing, auto-advance and resume depend on them.
 - Move MusicBrainz to Revision 13, next to the metadata editor.
-- Pull first-setup fixes S1, S2 and S5 into Revision 10.
+- [x] Pull first-setup fixes S1, S2 and S5 into Revision 10 (done in `first-setup-m2`).
 - Decide the audio backend during Revision 12, before Revision 15 needs it.
 - Move pip / pipx distribution earlier, before anyone else has data files in the old locations.
 - Leave songs download out of 1.0.

@@ -193,6 +193,91 @@ async def test_finishing_after_reset_shows_the_new_import(make_real_app, sample_
         assert app.cf.first_start is False
 
 
+async def tab_to(app, pilot, selector):
+    """Move focus with Tab only, as a keyboard user would."""
+    target = app.screen.query_one(selector)
+    for _ in range(40):
+        if app.focused is target:
+            return
+        await pilot.press("tab")
+    raise AssertionError(f"Tab never reached {selector}; focus is on {app.focused!r}")
+
+
+async def press_next(app, pilot, times=1):
+    await tab_to(app, pilot, "#next_button")
+    for _ in range(times):
+        await pilot.press("enter")
+        await pilot.pause(0.3)  # Button ignores enter, like a click, during its 0.2 s "-active" effect
+
+
+async def test_wizard_can_be_finished_with_keyboard_only(make_real_app, tmp_path):
+    folder = tmp_path / "keyboard library"
+    folder.mkdir()
+    for name in ("one.mp3", "two.mp3"):
+        (folder / name).write_bytes(b"")
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+        await press_next(app, pilot, times=2)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-selection"
+
+        await tab_to(app, pilot, "#library-path")
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await pilot.pause()
+        assert app.cf.library_path == str(folder)
+
+        await press_next(app, pilot, times=3)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-scanning"
+        await setup_workers_done(app, pilot)
+        await tab_to(app, pilot, "#start-scan")
+        await pilot.press("enter")
+        await setup_workers_done(app, pilot)
+        assert str(wizard.query_one("#title").content) == "Imported 2 new songs."
+
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "setup-finished"
+        await tab_to(app, pilot, "#restart-button")
+        await pilot.press("enter")
+        await wait_for_screen(app, pilot, MainScreen)
+        assert app.screen.query_one("#songs_view").row_count == 2
+        assert Configuration("config.toml").first_start is False
+
+
+async def test_reset_shows_default_choices_in_setup_and_setup_choices_in_settings(make_real_app, sample_song, tmp_path):
+    folder = tmp_path / "after reset"
+    folder.mkdir()
+    Configuration("config.toml").remember = False
+    Configuration("config.toml").lrc = True
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        assert (app.screen.query_one("#remember").value, app.screen.query_one("#lrc").value) == (False, True)
+
+        await reset_from_settings(app, pilot)
+        wizard = app.screen
+        assert wizard.query_one("#remember").value is True  # the wizard's pages read the reset config
+        assert wizard.query_one("#lrc").value is False
+        await press_next(app, pilot, times=2)
+        await tab_to(app, pilot, "#library-path")  # Reset restored the default ~/Music, which may not exist
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "playback-settings"
+        wizard.query_one("#resume").toggle()  # a choice made in setup
+        await pilot.pause()
+        assert app.cf.resume is False
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        assert main.query_one("#remember").value is True  # defaults, not the values from before Reset
+        assert main.query_one("#lrc").value is False
+        assert main.query_one("#resume").value is False  # and the choice made in setup
+        saved = Configuration("config.toml")
+        assert (saved.remember, saved.lrc, saved.resume) == (True, False, False)
+
+
 def add_songs(app, sample_song, titles):
     return {t: app.db.add_song(dataclasses.replace(sample_song, title=t, filepath=f"/{t}.mp3", plays=0)) for t in titles}
 

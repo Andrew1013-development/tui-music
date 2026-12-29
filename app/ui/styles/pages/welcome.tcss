@@ -44,11 +44,12 @@ SpinnerWithText {
 SpinnerWithText > Static {
     text-overflow: ellipsis;
 }
-Page > Vertical {
+Page > .page-body {
     height: auto;
+    max-height: 100%;
     padding: 1;
 }
-.tip-border {
+Page > .page-body.tip-border {
     border: solid yellow;
     padding: 0;
 }

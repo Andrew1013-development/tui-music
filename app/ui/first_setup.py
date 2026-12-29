@@ -1,18 +1,15 @@
 import logging
-from pathlib import Path
 from functools import partial
-from abc import ABC, abstractmethod
 
 from textual import on
 from textual.app import ComposeResult, RenderResult
 from textual.screen import Screen
-from textual.containers import Horizontal, Vertical, Grid
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widget import Widget
-from textual.widgets import ContentSwitcher, Static, Button, Footer, Label, ProgressBar, Input, DirectoryTree, RadioButton, RadioSet
+from textual.widgets import ContentSwitcher, Static, Button, Footer, Label, ProgressBar, Input, RadioButton, RadioSet
 from textual.binding import Binding
 from textual.timer import Timer
 from textual.reactive import reactive
-from textual.events import Key
 from textual.markup import escape
 from textual.worker import Worker, WorkerState
 
@@ -90,7 +87,8 @@ class Page(Vertical):
         self.text_tip = text_tip
         self._tip_displayed = display_tip
     def compose(self) -> ComposeResult:
-        with Vertical():
+        # scrolls when the terminal is too short for the page, e.g. 80x24. Not a tab stop: a focused control scrolls itself into view
+        with VerticalScroll(classes="page-body", can_focus=False):
             yield from self.compose_content()
         yield TipCard(self.text_tip, self._tip_displayed)
     def compose_content(self) -> ComposeResult:
@@ -111,12 +109,12 @@ class Page(Vertical):
             self._display_tip()
     def _display_tip(self):
         self._stop_tip_timer()
-        self.query_one(Vertical).add_class("tip-border")
+        self.query_one(".page-body").add_class("tip-border")
         self.query_one(TipCard).display = True
         self._tip_displayed = True
     def _hide_tip(self):
         self._stop_tip_timer() # hidden before its delayed first display: it stays hidden
-        self.query_one(Vertical).remove_class("tip-border")
+        self.query_one(".page-body").remove_class("tip-border")
         self.query_one(TipCard).display = False
         self._tip_displayed = True
 
@@ -327,6 +325,7 @@ class LibraryScanningPage(Page):
         yield Button("Start scanning", id="start-scan", disabled=True) # enabled once the count is in
     def on_mount(self) -> None:
         self._existing_songs = self.app.db.count_library()[0]
+        self.query_one(StatsCard).display = False # it has nothing to show before an import, and would push Start scanning off a short screen
         shown = self._existing_songs > 0 # only a library that was there before setup needs the choice
         self.query_one("#existing-note", Static).display = shown
         self.query_one("#existing-library", RadioSet).display = shown
@@ -433,6 +432,7 @@ class LibraryScanningPage(Page):
         self._show_progress()
         self.query_one(SpinnerWithText).stop()
         self.query_one(StatsCard).update_counts(*self.app.db.count_library())
+        self.query_one(StatsCard).display = True
         self.query_one("#title", Static).update(f"Imported {import_cnt} new song{'' if import_cnt == 1 else 's'}.")
         self.is_complete = True
         self.screen.refresh_nav()

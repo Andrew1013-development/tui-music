@@ -49,6 +49,27 @@ ThemePicker was driven in the real app (wizard Appearance page): switching to Li
 
 Still not verified: the rest of the wizard run in the real app, and Linux/macOS at runtime. A2 was checked by deleting `os.listdrives` in a script.
 
+### Fix log (2026-12-29)
+
+Every item still open above is fixed by the milestones of [FIRST_SETUP_PLAN.md](FIRST_SETUP_PLAN.md), on branch `first-setup-m2`. The plan has the details and the evidence.
+
+| Ref | Fixed by | How |
+|---|---|---|
+| A9 | M1 | `config.toml` is saved to a temporary file and swapped in, so a crash mid-save cannot truncate it. A missing, partial or corrupt file is repaired at startup. |
+| A10, I9 | M7 | The unused `sfx_tip`/`sfx_navigate` hooks are deleted. The wizard plays only the sounds whose files exist (background music, confirm and back). |
+| R5 | M6 | The tip keys moved to `FirstSetupScreen`: `/` toggles and `escape` hides, wherever focus is. In a text box `/` types a slash instead. |
+| R6, R10, R12 | M3, M7 | No debug toasts or commented-out code remain; the file browser's empty `left`/`right` drive stubs are deleted. |
+| R8 | M2–M7 | `test_first_setup_claude.py` drives `FirstSetupScreen` page by page, and `test_app_startup_claude.py` drives the real app through setup, including keyboard only. |
+| R11 | M3 | The spinner's timer runs only while counting or importing. |
+| I2, I6 | M6 | The Online page offers the three services that have a setting, through the same switches as Settings, and no longer promises album art. The switches are respected (see `DEFECT_REPORT.md` A4). last.fm has no feature yet. |
+| I3 | M7 | The fixed 2.5 s sleeps in the loading and exiting screens are gone. |
+| I5 | M6 | The Playback page has the same controls as Settings. |
+| I7 | M6 | The seven tips describe TUIMusic. |
+| I8 | M3 | The stats card shows the songs, albums and artists imported. |
+| I13 | M2–M7 | The verify skill has driven scan, finish, reset and replace. |
+| I14, I15 | M7 | `CONFIGURATION.md`, `INSTALLATION.md` and `KEYBOARD_SHORTCUTS.md` are written. |
+| I16 | M7 | `CHANGELOG.md` "Unreleased" lists the first-setup work. |
+
 ### Recommended fix order
 
 | # | Fix | Effort | Ref | Status |
@@ -62,9 +83,9 @@ Still not verified: the rest of the wizard run in the real app, and Linux/macOS 
 | 7 | Finish: switch to `MainScreen` instead of quitting; build `MainScreen` only once (plans in section 5) | small | A7, A8 | ✅ fixed |
 | 8 | Fix BGM path and start volume; make `m` a toggle; fix `teardown` | small | A5 | ✅ fixed |
 | 9 | Allow going back from the scanning page while no import runs; disable "Start scanning" until the count is ready | small | R4, R7 | ✅ fixed |
-| 10 | Remove debug toasts, dead stubs and commented code. With I10 dropped, the drive-switch stubs (R10) have no planned use and can go | small | R6, R10, R12 | open |
-| 11 | Add one Pilot test for the library page and page gating | small | R8 | open |
-| 12 | Build the Playback / Online controls; replace placeholder tips | medium | I2, I5–I7 | open (I4 ✅ fixed) |
+| 10 | Remove debug toasts, dead stubs and commented code. With I10 dropped, the drive-switch stubs (R10) have no planned use and can go | small | R6, R10, R12 | ✅ fixed (M7) |
+| 11 | Add one Pilot test for the library page and page gating | small | R8 | ✅ fixed |
+| 12 | Build the Playback / Online controls; replace placeholder tips | medium | I2, I5–I7 | ✅ fixed (M6; I4 earlier) |
 | 13 | Restore page gating on the Previous/Next buttons | small | N1 | ✅ fixed |
 | 15 | Survive a missing library folder (`FileBrowser`, `FoldersPage`) | small | N2 | ✅ fixed |
 | 14 | One connection per import, run in a thread (plan in section 5) | medium | A6 | ✅ fixed |

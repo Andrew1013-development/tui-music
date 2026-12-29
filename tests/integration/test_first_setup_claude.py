@@ -314,11 +314,13 @@ async def test_stats_card_shows_counts_after_import(tmp_path, real_cf, db, monke
         screen = app.screen
         await to_scanning(pilot, screen)
         await settle(app, pilot)
+        assert not screen.query_one(StatsCard).display  # nothing to show before the import
         await click(pilot, "#start-scan")
         await settle(app, pilot)
 
         songs, albums, artists = db.count_library()
         assert songs == 2
+        assert screen.query_one(StatsCard).display
         card = [str(s.content) for s in screen.query_one(StatsCard).query(Static)]
         assert card == ["Songs: 2", f"Albums: {albums}", f"Artists: {artists}"]
         assert text(screen, "#title") == "Imported 2 new songs."
@@ -581,3 +583,71 @@ async def test_tips_have_no_placeholder_text(tmp_path, real_cf, db, monkeypatch)
         tips = [screen.query_one(f"#{page_id}", Page).text_tip for page_id in screen.PAGE_IDS]
         assert not [tip for tip in tips if any(word in tip.lower() for word in ("aircraft", "weapon", "wingmen"))]
         assert tips == D5_TIPS  # the copy the owner approved (plan D5), in page order
+
+
+async def tab_until_focused(app, pilot, selector):
+    target = app.screen.query_one(selector)
+    for _ in range(40):
+        if app.focused is target:
+            return target
+        await pilot.press("tab")
+    raise AssertionError(f"Tab never reached {selector}")
+
+def on_screen(app, widget):
+    """The screen shows where this widget's content starts (an input's text, a switch), so it can be seen and used."""
+    try:
+        found, _ = app.screen.get_widget_at(*widget.content_region.offset)
+    except Exception:
+        return False
+    return found is widget or widget in found.ancestors_with_self
+
+async def comes_on_screen(app, pilot, widget, timeout=2.0):
+    """Focus scrolls the widget into view after a later layout, so wait for it."""
+    for _ in range(int(timeout / 0.05)):
+        if on_screen(app, widget):
+            return True
+        await pilot.pause(0.05)
+    return on_screen(app, widget)
+
+
+async def test_every_control_can_be_reached_at_80x24(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    seed_library(db, music_folder(tmp_path / "old", "a.wav"))  # shows the Keep/Replace choice too
+    real_cf.library_path = str(music_folder(tmp_path / "new", "b.wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = app.screen
+        for _ in range(3):
+            await click(pilot, "#next_button")
+        assert screen.PAGE_IDS[screen.cur_page] == "playback-settings"
+        assert not any(w.has_class("page-body") for w in screen.focus_chain)  # scrolling adds no tab stop
+        for selector in ("#remember", "#shuffle_algorithm", "#volume_interval", "#playback_interval"):
+            widget = await tab_until_focused(app, pilot, selector)
+            assert await comes_on_screen(app, pilot, widget), selector
+
+        await tab_until_focused(app, pilot, "#next_button")
+        for _ in range(2):
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+        assert screen.PAGE_IDS[screen.cur_page] == "library-scanning"
+        await settle(app, pilot)
+        for selector in ("#existing-library", "#start-scan"):
+            widget = await tab_until_focused(app, pilot, selector)
+            assert await comes_on_screen(app, pilot, widget), selector
+
+
+async def test_start_scanning_is_in_view_at_80x24_without_scrolling(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "lib", "a.wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await pilot.pause(1.6)  # the tip opens after 1.5 s and narrows the page
+        start = screen.query_one("#start-scan", Button)
+        assert not start.disabled
+        assert on_screen(app, start)  # a mouse user sees the page's action
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+        assert text(screen, "#title") == "Imported 1 new song."
