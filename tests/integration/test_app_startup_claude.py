@@ -682,3 +682,106 @@ async def test_with_shuffle_on_f2_picks_by_the_chosen_algorithm_and_f1_goes_back
         await pilot.press("f2")
         await pilot.pause()
         assert main.shuffler.next.call_args.args[1] == TRUE_RANDOM
+
+
+async def end_song(app, pilot):
+    """The song plays to its end with loop off: the player goes inactive, and the next tick sees it."""
+    app.ap.playing = app.ap.active = False
+    app.screen.track_playback()
+    for worker in [w for w in app.workers if w.name == "count_event"]:
+        await worker.wait()
+    await pilot.pause()  # the next song starts from the row selection
+
+
+async def test_a_song_that_ends_starts_the_next_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()
+
+        await end_song(app, pilot)
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3", "/B.mp3"]
+        assert highlighted(table) == str(ids["B"])
+        assert app.rp.update.call_args.args[0].title == "B"
+        assert call.stop() not in app.rp.method_calls  # Discord goes straight to B, with no blank between
+        assert app.db.get_song(ids["A"]).completions == 1
+
+
+async def test_with_shuffle_off_playback_stops_after_the_last_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=table.row_count - 1)
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()
+
+        await end_song(app, pilot)
+        assert [path for path, _, _ in app.ap.plays] == ["/C.mp3"]  # not again, as F2 on the last row would
+        assert app.rp.method_calls == [call.stop()]
+
+
+async def test_with_shuffle_on_a_song_that_ends_starts_the_shufflers_pick(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    titles = ["A", "B", "C", "D", "E"]
+    title_of = {song_id: title for title, song_id in add_songs(app, sample_song, titles).items()}
+    app.cf.shuffle, app.cf.shuffle_algorithm = True, NEVER_REPEAT
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        shuffler, picks = Shuffler(random.Random(5)), []
+        def pick(songs, algorithm):
+            picks.append(shuffler.next(songs, algorithm))
+            return picks[-1]
+        main.shuffler = MagicMock(wraps=shuffler, **{"next.side_effect": pick})
+        table.move_cursor(row=table.row_count - 1)  # the last row stops playback only with shuffle off
+        table.action_select_cursor()
+        await pilot.pause()
+
+        for _ in range(4):
+            await end_song(app, pilot)
+        played = [path for path, _, _ in app.ap.plays]
+        assert played[1:] == [f"/{title_of[song_id]}.mp3" for song_id in picks]
+        assert sorted(played) == [f"/{t}.mp3" for t in titles]  # never repeat: each once
+        assert app.db.get_song(int(highlighted(table))).filepath == played[-1]  # the cursor follows
+
+        await end_song(app, pilot)  # every song played: shuffle starts a new pass rather than stopping
+        assert len(app.ap.plays) == 6
+
+
+async def test_with_loop_on_a_song_that_ends_plays_again_and_the_next_does_not_start(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B"])
+    app.cf.loop = True
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+
+        app.ap.current_time = 50.0
+        main.track_playback()
+        app.ap.current_time = 0.5  # the looping player is back at the start, and still active
+        main.track_playback()
+        for worker in [w for w in app.workers if w.name == "count_event"]:
+            await worker.wait()
+        await pilot.pause()
+        assert app.db.get_song(ids["A"]).completions == 1  # the pass ended
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3"]
+        assert highlighted(table) == str(ids["A"])
