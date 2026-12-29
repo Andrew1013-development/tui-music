@@ -145,7 +145,7 @@ class TestSongsViewRowSelection:
                 await pilot.pause()
 
                 assert view.get_cell_at(Coordinate(0, 4)) == 7
-                assert not fake_db.increment_plays.called and not fake_db.update_song.called
+                assert not app.library.record_play.called and not fake_db.update_song.called
     async def test_miniaudio_error_is_caught_and_notified_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]

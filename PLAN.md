@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0–3, 5 and 6 are done. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: in progress. Phases 0–6 are done; Phase 7 is left. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -156,6 +156,15 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - A copy of the owner's `database.db` migrates with no lost songs.
 
 ### Phase 4: `LibraryController`
+
+**Status:** done on 2026-12-29, on branch `library-controller` (PR #3 merged `db-controller` into `first-setup`). Where it differs from the steps below:
+
+- Step 5 is reversed: the controller is safe on any thread, and blocking calls run in thread workers. Phase 5 needs the counters off the app thread, and an import must not freeze the UI. Each `Database` call opens its own connection, and `App.post_message` is thread-safe. Workers hop back with `call_from_thread` only to notify.
+- The controller returns results instead of taking callbacks: `import_library` returns the count, and `update_library` returns the songs added, removed and updated. `Database.purge_library` keeps its callback; the controller passes a no-op.
+- Settings' Update now runs in a thread worker, like Import. Before, it blocked the UI.
+- A `"playlists"` refresh also redraws the open playlist in the details pane, so an edit or an added song shows at once.
+- The orchestrator skips refreshes until `MainScreen` is mounted, because first setup imports through the controller before it exists.
+- The edit modal now confirms a save. Adding a song that is already in the playlist is still logged and ignored by `Database.add_song_to_playlist`, with no message to the user.
 
 1. Add `app/core/controller.py` with `LibraryController(app)`, created in `TUIMusic.__init__` as `self.library`. Each method writes through `Database`, then posts `DatabaseUpdate` to the app:
 

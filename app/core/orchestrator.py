@@ -15,6 +15,8 @@ class MessageOrchestrator:
         logger.info(f"received message of type {message}")
         if isinstance(message, DatabaseUpdate):
             main = self.app.get_screen("main") # the installed MainScreen the user sees; app.query_one searched the default screen
+            if not main.is_mounted: # first setup: MainScreen reads the library when it mounts
+                return
             match message.target:
                 case "songs" if message.song_id is not None:
                     song = self.app.db.get_song(message.song_id)
@@ -26,6 +28,9 @@ class MessageOrchestrator:
                     main.query_one("#albums_grid").albums = self.app.db.get_all_albums()
                 case "playlists":
                     main.query_one("#playlists_sidebar").playlists = self.app.db.get_all_playlists()
+                    details = main.query_one("#playlists_details")
+                    if details.playlist is not None: # show its new name, description and songs
+                        details.update_playlist(self.app.db.get_playlist(details.playlist.id))
                 case "all":
                     main.query_one("#songs_view").songs = self.app.db.get_all_songs()
                     main.query_one("#albums_grid").albums = self.app.db.get_all_albums()
@@ -42,5 +47,4 @@ class MessageOrchestrator:
             self.app.cf.first_start = False
             self.app.switch_screen("main")
         if isinstance(message, AppReset):
-            self.app.cf.reset_config()
-            self.app.db.purge_library(lambda: None)
+            self.app.library.reset()

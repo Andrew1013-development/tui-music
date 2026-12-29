@@ -1,6 +1,6 @@
-import asyncio
 import logging
-from unittest.mock import AsyncMock, MagicMock, patch
+import threading
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from textual.widgets import Switch, Select, Input, RadioSet, RadioButton
@@ -150,39 +150,50 @@ class TestSettingsPageAppearanceSync:
 
 
 class TestSettingsPageLibraryButtons:
-    async def test_import_button_dispatches_to_db_with_current_path(self, make_harness_app, fake_db, real_cf, tmp_path):
-        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+    async def test_import_button_imports_the_current_path_off_the_app_thread(self, make_harness_app, fake_library, real_cf, tmp_path):
+        threads = []
+        def import_library(path):
+            threads.append(threading.current_thread())
+            return 5
+        fake_library.import_library.side_effect = import_library
+        app = make_harness_app(SettingsPage(), cf=real_cf)
         async with app.run_test() as pilot:
             page = app.query_one(SettingsPage)
             app.query_one("#library_path", Input).value = str(tmp_path)
             await pilot.pause()
-            # autospec'd methods look like coroutine functions to inspect, so Textual would await the result;
-            # a plain MagicMock is called like the real, blocking import_library
-            fake_db.import_library = MagicMock()
             page.import_library()
-            await app.workers.wait_for_complete()  # the import runs in a thread worker
+            await app.workers.wait_for_complete()
+            await pilot.pause()
             assert real_cf.library_path == str(tmp_path)
-            args, kwargs = fake_db.import_library.call_args
-            assert args[0] == str(tmp_path)
-            # the finish callback runs on the worker thread and must hop to the app thread
-            page._post_import_library = MagicMock()
-            await asyncio.to_thread(kwargs["finish_callback"], 5)
-            page._post_import_library.assert_called_once_with(5)
-    async def test_update_button_dispatches_to_db(self, make_harness_app, fake_db, real_cf):
+            fake_library.import_library.assert_called_once_with(str(tmp_path))
+            assert threads != [threading.main_thread()]  # a blocking import must not freeze the UI
+            assert [n.message for n in app._notifications][-1] == "Imported 5 songs."
+    async def test_update_button_updates_off_the_app_thread(self, make_harness_app, fake_library, real_cf):
+        threads = []
+        def update_library(path):
+            threads.append(threading.current_thread())
+            return (2, 1, 0)
+        fake_library.update_library.side_effect = update_library
         real_cf.library_path = "/music"
-        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        app = make_harness_app(SettingsPage(), cf=real_cf)
         async with app.run_test() as pilot:
             page = app.query_one(SettingsPage)
             page.update_library()
-            fake_db.update_library.assert_called_once_with("/music", page._post_update_library)
-    async def test_purge_button_dispatches_to_db(self, make_harness_app, fake_db, real_cf):
-        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            fake_library.update_library.assert_called_once_with("/music")
+            assert threads != [threading.main_thread()]
+            assert [n.message for n in app._notifications][-1] == "Added 2 songs, removed 1 songs and updated 0 songs."
+    async def test_purge_button_stops_tracking_then_purges(self, make_harness_app, fake_library, real_cf):
+        app = make_harness_app(SettingsPage(), cf=real_cf)
         async with app.run_test() as pilot:
             page = app.query_one(SettingsPage)
             app.screen.tracker.start(1, 100.0)
             page.purge_library()
             assert app.screen.tracker.tick(0, 0, False, False) == []  # the playing song is no longer tracked
-            fake_db.purge_library.assert_called_once_with(page._post_purge_library)
+            fake_library.purge_library.assert_called_once_with()
+            await pilot.pause()
+            assert [n.message for n in app._notifications][-1] == "Purging complete."
 
 
 class TestSettingsPageReset:

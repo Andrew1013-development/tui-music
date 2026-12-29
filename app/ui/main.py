@@ -17,7 +17,6 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
-from app.core.textual.messages import DatabaseUpdate
 from app.core.tracker import Completed, PlayCounted, PlayTracker
 
 logger = logging.getLogger(__name__)
@@ -119,13 +118,11 @@ class MainScreen(Screen):
     def count_event(self, event: PlayCounted | Completed):
         try:
             if isinstance(event, PlayCounted):
-                self.app.db.increment_plays(event.song_id)
+                self.app.library.record_play(event.song_id)
             else:
-                self.app.db.increment_completions(event.song_id)
+                self.app.library.record_completion(event.song_id)
         except (ValueError, sqlite3.Error) as e: # the song was removed while playing, or the database is busy
             logger.warning(f"could not count {event}: {e}")
-            return
-        self.app.post_message(DatabaseUpdate("songs", song_id=event.song_id))
     def update_ui(self):
         if self.app.ap.playing:
             self.query_one(PlaybackInfo).update_progress(self.app.ap.current_time)

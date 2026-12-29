@@ -173,13 +173,13 @@ class TestPlaylistsDetails:
             assert app.screen is screen_before  # no screen was pushed
             assert not isinstance(app.screen, (PlaylistCreateModal, PlaylistEditModal))
             fake_db.delete_song.assert_not_called()
-            fake_db.update_playlist_fields.assert_not_called()
+            app.library.edit_playlist.assert_not_called()
 
 
 class TestPlaylistModalsDuplicateName:
-    async def test_create_stays_open_and_shows_the_error(self, make_harness_app, fake_db):
-        fake_db.add_playlist.side_effect = DuplicatePlaylistError("taken")
-        app = make_harness_app(PlaylistsPage(), db=fake_db)
+    async def test_create_stays_open_and_shows_the_error(self, make_harness_app, fake_library):
+        fake_library.create_playlist.side_effect = DuplicatePlaylistError("taken")
+        app = make_harness_app(PlaylistsPage())
         async with app.run_test() as pilot:
             await app.push_screen(PlaylistCreateModal())
             app.screen.query_one("#playlist_name", Input).value = "Dup"
@@ -188,9 +188,9 @@ class TestPlaylistModalsDuplicateName:
             await pilot.pause()
             assert isinstance(app.screen, PlaylistCreateModal)
             assert [(n.message, n.severity) for n in app._notifications] == [("taken", "error")]
-    async def test_edit_stays_open_then_saves_both_fields(self, make_harness_app, fake_db):
-        fake_db.update_playlist_fields.side_effect = [DuplicatePlaylistError("taken"), None]
-        app = make_harness_app(PlaylistsPage(), db=fake_db)
+    async def test_edit_stays_open_then_saves_both_fields(self, make_harness_app, fake_library):
+        fake_library.edit_playlist.side_effect = [DuplicatePlaylistError("taken"), None]
+        app = make_harness_app(PlaylistsPage())
         async with app.run_test() as pilot:
             await app.push_screen(PlaylistEditModal(make_playlist(1)))
             app.screen.query_one("#playlist_name", Input).value = "New"
@@ -203,4 +203,5 @@ class TestPlaylistModalsDuplicateName:
             app.screen.query_one("#edit_button", Button).press()
             await pilot.pause()
             assert not isinstance(app.screen, PlaylistEditModal)
-            fake_db.update_playlist_fields.assert_called_with(1, "New", "desc")
+            fake_library.edit_playlist.assert_called_with(1, "New", "desc")
+            assert [n.message for n in app._notifications][-1] == 'Saved playlist "New"'

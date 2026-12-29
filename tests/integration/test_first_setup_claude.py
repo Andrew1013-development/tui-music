@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 from textual.app import App
 from textual.widgets import Button, Input
 
+from app.core.controller import LibraryController
 from app.ui.first_setup import FirstSetupScreen
 
 STYLES = Path(__file__).parents[2] / "app" / "ui" / "styles"
@@ -16,6 +17,7 @@ class SetupApp(App):
         super().__init__()
         self.cf = cf
         self.db = db
+        self.library = LibraryController(self) # real writes; the refreshes it posts go unhandled, as before MainScreen exists
     def on_mount(self):
         self.push_screen(FirstSetupScreen())
 

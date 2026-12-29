@@ -8,6 +8,7 @@ from textual.widget import Widget
 from app.core.config import Configuration
 from app.core.database import Database
 from app.core.audio import AudioPlayback
+from app.core.controller import LibraryController
 from app.core.online.presence import RichPresence
 from app.core.tracker import PlayTracker
 
@@ -76,6 +77,12 @@ def fake_db():
 
 
 @pytest.fixture
+def fake_library():
+    """Pages write through app.library; tests check its calls instead of fake_db writes."""
+    return create_autospec(LibraryController, instance=True, spec_set=True)
+
+
+@pytest.fixture
 def fake_ap():
     """AudioPlayback's __init__ opens a real system audio device; never
     instantiate the real class in tests."""
@@ -131,9 +138,10 @@ class HarnessApp(App):
     public attributes the way every page expects via `self.app.*`, and
     uses HarnessScreen as its default screen (matching how the real App
     overrides `get_default_screen()`)."""
-    def __init__(self, *content_widgets, db, cf, ap, rp, include_playback_info=True):
+    def __init__(self, *content_widgets, db, cf, ap, rp, library, include_playback_info=True):
         super().__init__()
         self.db = db
+        self.library = library
         self.cf = cf
         self.ap = ap
         self.rp = rp
@@ -144,7 +152,7 @@ class HarnessApp(App):
 
 
 @pytest.fixture
-def make_harness_app(fake_db, real_cf, fake_ap, fake_rp):
+def make_harness_app(fake_db, real_cf, fake_ap, fake_rp, fake_library):
     """Factory fixture: pass the page widget(s) to mount, get back an
     unstarted HarnessApp wired to the standard fakes (overridable per
     call for tests that need specific db/cf/ap/rp instances). Use as:
@@ -153,13 +161,14 @@ def make_harness_app(fake_db, real_cf, fake_ap, fake_rp):
         async with app.run_test() as pilot:
             ...
     """
-    def _make(*content_widgets, db=None, cf=None, ap=None, rp=None, include_playback_info=True):
+    def _make(*content_widgets, db=None, cf=None, ap=None, rp=None, library=None, include_playback_info=True):
         return HarnessApp(
             *content_widgets,
             db=db if db is not None else fake_db,
             cf=cf if cf is not None else real_cf,
             ap=ap if ap is not None else fake_ap,
             rp=rp if rp is not None else fake_rp,
+            library=library if library is not None else fake_library,
             include_playback_info=include_playback_info,
         )
     return _make
