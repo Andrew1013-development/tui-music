@@ -179,7 +179,9 @@ class TestSettingsPageLibraryButtons:
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
             page = app.query_one(SettingsPage)
+            app.screen.tracker.start(1, 100.0)
             page.purge_library()
+            assert app.screen.tracker.tick(0, 0, False, False) == []  # the playing song is no longer tracked
             fake_db.purge_library.assert_called_once_with(page._post_purge_library)
 
 

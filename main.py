@@ -1,4 +1,5 @@
 import logging
+import sys
 import time
 
 from textual import on
@@ -10,7 +11,7 @@ from app.ui.loading import LoadingScreen
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.exiting import ExitingScreen
 
-from app.core.database import Database
+from app.core.database import Database, UnsupportedDatabaseError
 from app.core.audio import AudioPlayback
 from app.core.config import Configuration
 from app.core.online.presence import RichPresence
@@ -64,7 +65,10 @@ class TUIMusic(App[None]):
 
     def __init__(self):
         super().__init__()
-        self.db = Database()
+        try:
+            self.db = Database()
+        except UnsupportedDatabaseError as e:
+            sys.exit(str(e))
         self.ap = AudioPlayback()
         self.cf = Configuration()
         self.rp = RichPresence("1450803210024648826")

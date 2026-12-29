@@ -116,6 +116,17 @@ class TestDatabaseUpdateDispatch:
         assert app.db.get_all_songs.called
         assert app.db.get_all_albums.called
         assert app.db.get_all_playlists.called
+    async def test_song_id_updates_each_song_table_without_a_rebuild(self, orchestrator):
+        app, mo = orchestrator
+        tables = [MagicMock(), MagicMock()]
+        app.get_screen("main").query.return_value = tables
+        await mo.orchestrate(DatabaseUpdate("songs", song_id=7))
+
+        app.db.get_song.assert_called_once_with(7)
+        for table in tables:
+            table.update_song.assert_called_once_with(app.db.get_song.return_value)
+        assert not app.db.get_all_songs.called
+        assert app.widgets == {}
     async def test_unrecognized_target_is_a_silent_no_op(self, orchestrator):
         # The match statement in orchestrate() has no `case _:`. Confirmed
         # by running it: an unknown target neither touches any widget nor

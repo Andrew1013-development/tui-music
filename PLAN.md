@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: proposed, 2026-12-19. Nothing here is implemented yet.
+Status: in progress. Phases 0–3, 5 and 6 are done. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -52,6 +52,8 @@ These were verified by runs on 2026-12-19 (see the appendix):
 
 ### Phase 1: Fix the storage bugs the controller depends on
 
+**Status:** done on 2026-12-23. Steps 1–2 and the `@FINDING` markers were already done with the first-setup fixes. `finish_progress` still has no caller, so completions stay at 0 until Phase 5.
+
 1. Read extensions with `os.path.splitext(f)[1].lower()` in `scan_library`, `import_library` and `update_library`. Make `Song.from_file` match extensions case-insensitively.
 2. In `Song.from_file`, catch `mutagen.MutagenError` for corrupt or truncated files, so one bad file can't abort an import.
 3. Fix `get_all_playlists`: compute duration with `SUM(s.duration)`, not `SUM(s.id)`.
@@ -61,6 +63,14 @@ These were verified by runs on 2026-12-19 (see the appendix):
 **Done when:** the suite is green, and `python -m pytest tests/formal -q -p no:cacheprovider` shows 5 passed.
 
 ### Phase 2: Migration runner (sqlite3, `PRAGMA user_version`)
+
+**Status:** done on 2026-12-23. Where it differs from the steps below:
+
+- `schema.sql` became `app/core/migrations/0001_baseline.sql`. `Database` finds the scripts next to its own file, so tests and helpers copy nothing.
+- `update_playlist_fields` replaced `update_playlist`, which had no other caller. The create and edit modals already show the duplicate-name error and stay open (part of Phase 4 step 4), because an uncaught error would crash the app.
+- `increment_plays` and `increment_completions` have no callers until Phase 5.
+- The runner only runs `.sql` scripts, with foreign keys on. Phase 6 needs a Python data step and a table rebuild, so it must extend the runner.
+- The owner's `database.db` now holds 932 songs, not 173. A copy went from version 0 to 1 with every row identical.
 
 1. Add `app/core/migrations/` with numbered scripts (`0001_baseline.sql`, ...) and a runner in `Database.__init__`, replacing `_init_tables`.
 2. `0001_baseline` is today's schema without the DROPs.
@@ -80,6 +90,13 @@ These were verified by runs on 2026-12-19 (see the appendix):
 
 ### Phase 3: One MainScreen, so refreshes reach the visible screen
 
+**Status:** done on 2026-12-23. Steps 1–2 came with the first-setup fixes (A8 in `docs/DEFECT_REPORT_FIRST_SETUP.md`). Notes on step 3:
+
+- The songs, album and playlist tables share `SongTable` (`app/ui/components/song_table.py`), which keeps the cursor and updates one row.
+- Typing in the search box still moves the cursor to the top, so Enter plays the best match. Opening a different playlist also starts at the top. If the highlighted song is gone after a refresh, the cursor goes to the top.
+- Nothing sends `DatabaseUpdate` with a `song_id` until Phase 5.
+- The playlist sidebar and the album grid still lose their highlight when they refresh.
+
 1. Make `TUIMusic.get_default_screen()` return a blank `Screen()`, so `MainScreen` is built only once, by `push_screen("main")`.
 2. Make `MessageOrchestrator` refresh through `self.app.get_screen("main")`, not `self.app.query_one`.
 3. Make each refresh keep the user's place.
@@ -87,6 +104,56 @@ These were verified by runs on 2026-12-19 (see the appendix):
    - `DatabaseUpdate` gets an optional `song_id`. When it is set, the orchestrator updates that song's cells in place (plays, completions) instead of rebuilding the table.
 
 **Done when:** a pilot test on the real `TUIMusic` checks that `app.screen_stack` holds one `MainScreen`, and that a write plus `DatabaseUpdate("playlists")` changes the visible `#playlists_sidebar`. Another test checks that the cursor stays on its row after a play is counted.
+
+### Phase 5: Play counting by listening threshold
+
+**Status:** done on 2026-12-23. Where it differs from the steps below:
+
+- `tick` also takes `active`, which is false only once the song has ended. That tells an end from a pause. `seeked` takes the new position, so a jump back isn't taken for a loop.
+- Seeking past the end completes the pass. It counts a play only for tracks of 30 s or less.
+- The three song tables shared the same play code, so it moved into `SongTable.play_song`, which also starts the tracker.
+- The counter writes run in a thread, because an import can hold the database for seconds. If a write fails (song removed, database busy), the count is logged and dropped. Phase 4 step 5 must keep these writes off the app thread.
+- Purging the library stops the tracker, because song ids restart from 1.
+- A song of unknown length that ends before 30 s gets a completion but no play.
+
+1. Add a new `app/core/tracker.py` with a pure `PlayTracker` that has no Textual or audio imports. It takes `start(song_id, duration)`, `tick(now, position, playing)`, `seeked()` and `stop()`, and returns `PlayCounted` and `Completed` events.
+   - **Listened time** grows by wall-clock time between ticks, only while playing. A `seeked()` call stops the position jump from counting.
+   - **Threshold:** a track longer than 30 s counts once listened time reaches `min(duration / 2, 240)`, once per pass. A track of 30 s or less counts a play at completion.
+   - **Completion:** a pass completes when it reaches the end. That means the position wraps back near 0 with loop on, or playback stops at the end.
+   - **Loop:** each pass resets listened time and can count again.
+2. Run the tracker from its own `set_interval` on `MainScreen` (4 Hz is enough). The current `ui_timer` pauses during seeks, so it can't drive the tracker. Each event calls `increment_plays` or `increment_completions` and posts `DatabaseUpdate("songs", song_id=...)`. Phase 4 moves these calls into the controller.
+3. Selecting a song no longer counts a play. Remove the plays write from `PlaybackInfo.update_info`, and delete `finish_progress` if nothing else calls it. Also remove the `song.plays + 1` cell updates on selection in the songs, album and playlist tables (moved here from Phase 4): the in-place refresh from Phase 3 replaces them.
+4. Unknown duration (`0.0`, for example WAV files today, which `Song.from_file` doesn't parse): count a play after 30 s listened, and a completion when playback stops at the end. This is the default chosen here; the owner can override it.
+5. Tests:
+   - Unit tests for each rule.
+   - A Hypothesis property test feeding random tick, pause and seek sequences, checking that plays never exceed passes, that seeks add no listened time, and that no play counts before the threshold.
+
+**Done when:**
+- The tracker tests pass.
+- A verify-tui-music journey on a real MP3 or FLAC longer than 30 s shows plays still 0 after selecting, then 1 after the threshold (`db.json`).
+
+### Phase 6: Album identity (name and album artist)
+
+**Status:** done on 2026-12-23. Notes:
+
+- The runner can now follow a script with a Python data step in the same transaction. It turns foreign keys off for the table rebuild and checks every reference before committing.
+- A song also stays on its current album when its tags can't be read or name no album. Songs that had no album before stay without one.
+- An album artist tag with several names is kept as one artist, for example "BoyWithUke, Oliver Tree".
+- On a copy of the owner's `database.db`, 118 albums became 121, and every song, play and artist link was identical. The first launch re-reads all tags: 1 to 13 s for 748 songs, depending on the disk cache.
+- Rebuilt albums get new ids, so the album grid (sorted by id) changes order.
+
+1. Migration `0002_album_identity`: add `UNIQUE(name, artist_id)` to `albums`, rebuilding the table, because SQLite can't add that constraint in place.
+2. Data step, inside the same migration's transaction:
+   - Re-read each song's tags with `Song.from_file`.
+   - Resolve the album artist: TPE2 or ALBUMARTIST, falling back to the first track artist.
+   - Re-point `songs.album_id` to the album for that name and album artist, then delete albums left with no songs.
+   - Keep song ids, plays, completions and playlist rows.
+   - Keep a song whose file is missing on its current album.
+3. Make `add_song` look albums up by name and album artist.
+
+**Done when:**
+- A migration test where two artists both have "Greatest Hits" ends with 2 albums, and every song keeps its plays and playlist entries.
+- A copy of the owner's `database.db` migrates with no lost songs.
 
 ### Phase 4: `LibraryController`
 
@@ -104,13 +171,13 @@ These were verified by runs on 2026-12-19 (see the appendix):
    | `reset()` | `cf.reset_config()` and `purge_library` | `"all"` |
 
 2. Move every write call site to the controller. The 2026-12-19 inventory:
-   - `songs.py:225` (completions) and `songs.py:236` (plays)
+   - `MainScreen.count_event` in `app/ui/main.py` (plays and completions, added by Phase 5)
    - `modals.py:92` (create), `modals.py:125-126` (edit) and `modals.py:150` (add to playlist)
    - `settings.py:187`, `settings.py:196` and `settings.py:203` (import, update and purge)
    - `first_setup.py:305` (import)
    - `orchestrator.py:43-44` (reset)
 
-3. Remove the separate `song.plays + 1` cell updates in `songs.py:71`, `albums.py:135` and `playlists.py:81`. The in-place refresh from Phase 3 replaces them.
+3. ~~Remove the separate `song.plays + 1` cell updates.~~ Moved to Phase 5 step 3.
 4. The modals tell the user what actually happened: the success notice shows only when the controller returns, and a duplicate name shows an error.
 5. Threads: background workers (`@work(thread=True)`) call the controller through `self.app.call_from_thread`. The controller is used only on the app thread.
 6. Tests: `HarnessApp` in `tests/integration/conftest.py` gets `library = create_autospec(LibraryController, instance=True, spec_set=True)`. UI tests that check `fake_db` write calls switch to checking controller calls. The controller gets its own tests, with a real temp `Database` and a recorded `post_message`.
@@ -119,39 +186,6 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - `grep -rnE "self\.app\.db\.(add_|update_|delete_|purge|import_)" app/ui` finds nothing.
 - The suite is green.
 - The verify-tui-music create-playlist journey passes, including the sidebar step that fails today.
-
-### Phase 5: Play counting by listening threshold
-
-1. Add a new `app/core/tracker.py` with a pure `PlayTracker` that has no Textual or audio imports. It takes `start(song_id, duration)`, `tick(now, position, playing)`, `seeked()` and `stop()`, and returns `PlayCounted` and `Completed` events.
-   - **Listened time** grows by wall-clock time between ticks, only while playing. A `seeked()` call stops the position jump from counting.
-   - **Threshold:** a track longer than 30 s counts once listened time reaches `min(duration / 2, 240)`, once per pass. A track of 30 s or less counts a play at completion.
-   - **Completion:** a pass completes when it reaches the end. That means the position wraps back near 0 with loop on, or playback stops at the end.
-   - **Loop:** each pass resets listened time and can count again.
-2. Run the tracker from its own `set_interval` on `MainScreen` (4 Hz is enough). The current `ui_timer` pauses during seeks, so it can't drive the tracker. Events go to `self.app.library.record_play` and `record_completion`.
-3. Selecting a song no longer counts a play. Remove the plays write from `PlaybackInfo.update_info`, and delete `finish_progress` if nothing else calls it.
-4. Unknown duration (`0.0`, for example WAV files today, which `Song.from_file` doesn't parse): count a play after 30 s listened, and a completion when playback stops at the end. This is the default chosen here; the owner can override it.
-5. Tests:
-   - Unit tests for each rule.
-   - A Hypothesis property test feeding random tick, pause and seek sequences, checking that plays never exceed passes, that seeks add no listened time, and that no play counts before the threshold.
-
-**Done when:**
-- The tracker tests pass.
-- A verify-tui-music journey on a real MP3 or FLAC longer than 30 s shows plays still 0 after selecting, then 1 after the threshold (`db.json`).
-
-### Phase 6: Album identity (name and album artist)
-
-1. Migration `0002_album_identity`: add `UNIQUE(name, artist_id)` to `albums`, rebuilding the table, because SQLite can't add that constraint in place.
-2. Data step, inside the same migration's transaction:
-   - Re-read each song's tags with `Song.from_file`.
-   - Resolve the album artist: TPE2 or ALBUMARTIST, falling back to the first track artist.
-   - Re-point `songs.album_id` to the album for that name and album artist, then delete albums left with no songs.
-   - Keep song ids, plays, completions and playlist rows.
-   - Keep a song whose file is missing on its current album.
-3. Make `add_song` look albums up by name and album artist.
-
-**Done when:**
-- A migration test where two artists both have "Greatest Hits" ends with 2 albums, and every song keeps its plays and playlist entries.
-- A copy of the owner's `database.db` migrates with no lost songs.
 
 ### Phase 7: Verify and record
 

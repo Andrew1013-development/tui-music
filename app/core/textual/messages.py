@@ -16,8 +16,10 @@ class AppReset(AppMessage):
 
 # component-specific messages
 class DatabaseUpdate(AppMessage):
-    def __init__(self, target: str):
+    def __init__(self, target: str, song_id: int | None = None):
+        """:param song_id: with target "songs", refresh only this song's row instead of rebuilding the table"""
         super().__init__()
         self.target = target
+        self.song_id = song_id
     def __str__(self):
         return f"database update to {self.target}"

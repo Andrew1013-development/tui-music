@@ -3,7 +3,7 @@ from time import time
 
 import pytest
 
-from app.core.database import Database
+from app.core.database import Database, DuplicatePlaylistError
 from app.core.models import Song, Album, Playlist
 
 
@@ -66,18 +66,20 @@ class TestSong:
         song = db.get_song(song_id)
         with pytest.raises(ValueError):
             db.update_song(song, "not_a_real_column", 1)
-    def test_update_song_completions_is_rejected(self, db, sample_song):
-        # Real, currently-reachable bug: SONG_ATTRIBUTES omits "completions"
-        # even though it's a real column and a real Song field. This means
-        # PlaybackInfo.finish_progress() in ui/pages/songs.py --
-        #     self.app.db.update_song(self._song, "completions",
-        #                              self._song.completions + 1)
-        # -- raises ValueError every time it runs, uncaught. Asserted
-        # directly (not xfail) since it's reachable today, not speculative.
+    def test_update_song_persists_completions(self, db, sample_song):
+        # this key used to raise ValueError
+        song = db.get_song(db.add_song(sample_song))
+        db.update_song(song, "completions", song.completions + 1)
+        assert db.get_song(song.id).completions == song.completions + 1
+    def test_increments_do_not_depend_on_the_loaded_song(self, db, sample_song):
         song_id = db.add_song(sample_song)
+        assert [db.increment_plays(song_id), db.increment_plays(song_id)] == [11, 12]  # sample_song starts at 10
+        assert db.increment_completions(song_id) == 1
         song = db.get_song(song_id)
+        assert (song.plays, song.completions) == (12, 1)
+    def test_increment_unknown_song_raises(self, db):
         with pytest.raises(ValueError):
-            db.update_song(song, "completions", song.completions + 1)
+            db.increment_plays(99)
     def test_delete_song_by_filepath(self, db, sample_song):
         db.add_song(sample_song)
         db.delete_song("filepath", sample_song.filepath)
@@ -126,6 +128,18 @@ class TestAlbum:
         song_id = db.add_song(song)
         assert db.get_all_albums() == []
         assert db.get_song(song_id).album == ""
+    def test_same_name_by_two_album_artists_is_two_albums(self, db, tmp_path):
+        for artist in ("Queen", "ABBA"):
+            db.add_song(make_song(tmp_path, f"{artist}.mp3", artist=artist, album="Greatest Hits", album_artist=artist))
+        assert {(a.name, a.artist) for a in db.get_all_albums()} == {("Greatest Hits", "Queen"), ("Greatest Hits", "ABBA")}
+    def test_compilation_is_one_album_under_its_album_artist(self, db, tmp_path):
+        for artist in ("Queen", "ABBA"):
+            db.add_song(make_song(tmp_path, f"{artist}.mp3", artist=artist, album="Hits 80", album_artist="Various Artists"))
+        assert [(a.name, a.artist) for a in db.get_all_albums()] == [("Hits 80", "Various Artists")]
+    def test_missing_album_artist_falls_back_to_the_first_artist(self, db, tmp_path):
+        db.add_song(make_song(tmp_path, "a.mp3", artist="Queen, David Bowie", album="Hot Space"))
+        db.add_song(make_song(tmp_path, "b.mp3", artist="Queen", album="Hot Space", album_artist="Queen"))
+        assert [(a.name, a.artist) for a in db.get_all_albums()] == [("Hot Space", "Queen")]
     def test_get_album_aggregates_tracks_and_duration(self, db, tmp_path):
         for i, dur in enumerate([100.0, 150.0, 50.0], start=1):
             db.add_song(make_song(tmp_path, f"t{i}.mp3", album="Compilation", track_number=i, duration=dur))
@@ -150,24 +164,26 @@ class TestPlaylist:
         assert playlist.description == "chill vibes"
         assert playlist.tracks == 0
         assert playlist.duration == 0
-    def test_duplicate_playlist_name_returns_none(self, db):
-        first = db.add_playlist(Playlist(name="Dup", description="", created=time()))
-        second = db.add_playlist(Playlist(name="Dup", description="", created=time()))
-        assert first is not None
-        assert second is None
-    def test_update_playlist_persists(self, db):
+    def test_duplicate_playlist_name_raises(self, db):
+        db.add_playlist(Playlist(name="Dup", description="", created=time()))
+        with pytest.raises(DuplicatePlaylistError):
+            db.add_playlist(Playlist(name="Dup", description="", created=time()))
+        assert len(db.get_all_playlists()) == 1
+    def test_update_playlist_fields_persists_both(self, db):
         pid = db.add_playlist(Playlist(name="Old Name", description="old", created=time()))
-        playlist = db.get_playlist(pid)
-        db.update_playlist(playlist, "name", "New Name")
-        db.update_playlist(playlist, "description", "new desc")
+        db.update_playlist_fields(pid, "New Name", "new desc")
         reloaded = db.get_playlist(pid)
-        assert reloaded.name == "New Name"
-        assert reloaded.description == "new desc"
-    def test_update_playlist_invalid_key_raises(self, db):
-        pid = db.add_playlist(Playlist(name="X", description="", created=time()))
-        playlist = db.get_playlist(pid)
+        assert (reloaded.name, reloaded.description) == ("New Name", "new desc")
+    def test_renaming_to_a_taken_name_changes_neither_field(self, db):
+        db.add_playlist(Playlist(name="Taken", description="", created=time()))
+        pid = db.add_playlist(Playlist(name="Mine", description="old", created=time()))
+        with pytest.raises(DuplicatePlaylistError):
+            db.update_playlist_fields(pid, "Taken", "new desc")
+        reloaded = db.get_playlist(pid)
+        assert (reloaded.name, reloaded.description) == ("Mine", "old")
+    def test_update_playlist_fields_unknown_id_raises(self, db):
         with pytest.raises(ValueError):
-            db.update_playlist(playlist, "not_a_real_column", "value")
+            db.update_playlist_fields(99, "Name", "")
     def test_add_song_to_playlist_preserves_insertion_order(self, db, tmp_path):
         pid = db.add_playlist(Playlist(name="Ordered", description="", created=time()))
         id1 = db.add_song(make_song(tmp_path, "first.mp3", title="First"))
@@ -184,19 +200,6 @@ class TestPlaylist:
         db.add_song_to_playlist(song_id, pid)
         db.add_song_to_playlist(song_id, pid)  # duplicate; composite PK (song_id, playlist_id)
         assert len(db.get_songs_from_playlist(pid)) == 1
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "get_all_playlists()'s SQL computes duration as "
-            "COALESCE(SUM(s.id), 0) instead of SUM(s.duration) -- a "
-            "copy-paste mistake ('id' where 'duration' was meant. It "
-            "silently reports the sum of the playlist's song row IDs as "
-            "if it were a running time in seconds. get_playlist() "
-            "(singular) uses the correct SUM(s.duration) and is "
-            "unaffected -- only the list view is wrong. Remove this "
-            "xfail once get_all_playlists()'s query sums s.duration."
-        ),
-    )
     def test_get_all_playlists_reports_actual_duration(self, db, tmp_path):
         pid = db.add_playlist(Playlist(name="DurationCheck", description="", created=time()))
         id1 = db.add_song(make_song(tmp_path, "one.mp3", duration=100.0))

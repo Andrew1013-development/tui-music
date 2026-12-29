@@ -9,6 +9,7 @@ from textual.widgets import Static, Button, Label, Input, OptionList, Select
 from textual.validation import Length
 from textual.coordinate import Coordinate
 
+from ..core.database import DuplicatePlaylistError
 from ..core.models import Song, Playlist
 from ..core.helpers import format_time
 
@@ -89,11 +90,15 @@ class PlaylistCreateModal(ModalScreen):
             self.query_one("#create_button", Button).disabled = False
     @on(Button.Pressed, "#create_button")
     def create_playlist(self):
-        self.app.db.add_playlist(Playlist(
-            name=self.query_one("#playlist_name", Input).value,
-            description=self.query_one("#playlist_description", Input).value,
-            created=time()
-        ))
+        try:
+            self.app.db.add_playlist(Playlist(
+                name=self.query_one("#playlist_name", Input).value,
+                description=self.query_one("#playlist_description", Input).value,
+                created=time()
+            ))
+        except DuplicatePlaylistError as e: # stay open so the user can pick another name
+            self.notify(str(e), title="Playlists", severity="error")
+            return
         self.notify(f"Created playlist \"{self.query_one("#playlist_name", Input).value}\"", title="Playlists")
         self.app.pop_screen()
     @on(Button.Pressed, "#back_button")
@@ -122,8 +127,15 @@ class PlaylistEditModal(ModalScreen):
             self.query_one("#edit_button", Button).disabled = False
     @on(Button.Pressed, "#edit_button")
     def edit_playlist(self):
-        self.app.db.update_playlist(self.playlist, "name", self.query_one("#playlist_name", Input).value)
-        self.app.db.update_playlist(self.playlist, "description", self.query_one("#playlist_description", Input).value)
+        try:
+            self.app.db.update_playlist_fields(
+                self.playlist.id,
+                self.query_one("#playlist_name", Input).value,
+                self.query_one("#playlist_description", Input).value,
+            )
+        except DuplicatePlaylistError as e:
+            self.notify(str(e), title="Playlists", severity="error")
+            return
         self.dismiss()
     @on(Button.Pressed, "#back_button")
     def dismiss_modal(self):

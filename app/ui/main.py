@@ -1,3 +1,8 @@
+import logging
+import sqlite3
+from time import monotonic
+
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
@@ -12,8 +17,13 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
+from app.core.textual.messages import DatabaseUpdate
+from app.core.tracker import Completed, PlayCounted, PlayTracker
+
+logger = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = 1 / 60
+TRACK_INTERVAL = 1 / 4
 
 class MainScreen(Screen):
     BINDINGS = [
@@ -30,6 +40,7 @@ class MainScreen(Screen):
     def __init__(self):
         super().__init__()
         self.app.ap.set_volume(self.app.cf.volume)
+        self.tracker = PlayTracker()
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True, time_format="%H:%M:%S")
         with TabbedContent(initial="songs"):
@@ -57,6 +68,7 @@ class MainScreen(Screen):
         yield Footer()
     def on_mount(self):
         self.ui_timer = self.set_interval(UPDATE_INTERVAL, self.update_ui, pause=True)
+        self.set_interval(TRACK_INTERVAL, self.track_playback) # ui_timer pauses during seeks, so it can't drive this
         self.query_one(PlaybackInfo).update_controls(self.app.cf.volume, self.app.cf.loop, self.app.cf.shuffle)
     # actions -> bind to keypresses
     def action_toggle_play(self):
@@ -98,6 +110,22 @@ class MainScreen(Screen):
             self.app.push_screen(QuitModal())
         else:
             self.app.exit()
+    def track_playback(self):
+        ap = self.app.ap
+        # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
+        for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
+            self.count_event(event)
+    @work(thread=True) # a library import can hold the database for seconds
+    def count_event(self, event: PlayCounted | Completed):
+        try:
+            if isinstance(event, PlayCounted):
+                self.app.db.increment_plays(event.song_id)
+            else:
+                self.app.db.increment_completions(event.song_id)
+        except (ValueError, sqlite3.Error) as e: # the song was removed while playing, or the database is busy
+            logger.warning(f"could not count {event}: {e}")
+            return
+        self.app.post_message(DatabaseUpdate("songs", song_id=event.song_id))
     def update_ui(self):
         if self.app.ap.playing:
             self.query_one(PlaybackInfo).update_progress(self.app.ap.current_time)

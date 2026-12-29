@@ -1,14 +1,12 @@
-from just_playback.playback import MiniaudioError
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll, Grid, HorizontalGroup, VerticalGroup, Vertical
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Static, Label, DataTable
-from textual.coordinate import Coordinate
 from textual.reactive import reactive
 
-from .songs import PlaybackInfo
+from ..components.song_table import SongTable
 from ...core.models import Album
 from ...core.helpers import hash_string_to_color, format_time, format_time_full
 
@@ -123,23 +121,13 @@ class AlbumsDetails(Vertical):
                 yield Label("0 songs", id="album_tracks")
                 yield Label(" • ")
                 yield Label("0 minutes 0 seconds", id="album_duration")
-        yield DataTable(id="album_songs")
+        yield SongTable(id="album_songs")
     def on_mount(self):
         album_songs = self.query_one("#album_songs", DataTable)
-        album_songs.add_columns(*self.HEADERS[0])
+        album_songs.add_columns(*[(name, name) for name in self.HEADERS[0]])
         album_songs.cursor_type = "row"
     def on_focus(self):
         self.query_one("#album_songs", DataTable).focus()
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        song = self.app.db.get_song(event.row_key.value)
-        self.query_one("#album_songs", DataTable).update_cell_at(Coordinate(event.cursor_row, 2), song.plays + 1)
-        self.screen.query_one(PlaybackInfo).update_info(song)
-        self.app.rp.update(song)
-        try:
-            self.app.ap.play(song.filepath)
-        except MiniaudioError:
-            self.notify("This track could not be played.", title="Audio playback", severity="error")
-        self.screen.ui_timer.resume()
     def action_return(self):
         albums_switcher = self.screen.query_one("#albums_switcher", ContentSwitcher)
         albums_switcher.current = "albums_grid"
@@ -154,13 +142,14 @@ class AlbumsDetails(Vertical):
         self.query_one("#album_duration", Label).content = format_time_full(album.duration)
         self.query_one("#album_art", Static).content = bg_color
         self.query_one("#album_art", Static).styles.background = bg_color
-        album_songs = self.query_one("#album_songs", DataTable)
-        album_songs.clear()
-        for song in self.app.db.get_songs_from_album(album.id):
-            album_songs.add_row(
-                song.track_number if song.track_number != 0 else "",
-                song.title,
-                song.plays,
-                format_time(song.duration),
-                key=str(song.id)
-            )
+        album_songs = self.query_one("#album_songs", SongTable)
+        with album_songs.keep_cursor():
+            album_songs.clear()
+            for song in self.app.db.get_songs_from_album(album.id):
+                album_songs.add_row(
+                    song.track_number if song.track_number != 0 else "",
+                    song.title,
+                    song.plays,
+                    format_time(song.duration),
+                    key=str(song.id)
+                )
