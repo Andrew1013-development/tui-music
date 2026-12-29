@@ -1,6 +1,7 @@
 from unittest.mock import PropertyMock, call, patch
 
 import pytest
+import requests
 from textual.widgets import Label
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
@@ -190,6 +191,27 @@ class TestSongsViewRowSelection:
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
                 assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
+    async def test_a_lyrics_timeout_shows_no_lyrics_and_keeps_playing(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = True
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", side_effect=requests.Timeout("lrclib.net took too long")):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                fake_ap.play.assert_called_once()
+                lyrics_view = app.query_one(LyricsView)
+                assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.NOT_FOUND]
+                assert app.is_running
     async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
         # matches parse_lyrics's regex, so LyricsView legitimately ends up

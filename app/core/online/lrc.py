@@ -3,8 +3,12 @@ from dataclasses import dataclass
 from requests import get
 from re import search
 
-__version__ = "v0.0.2"
+__version__ = "v0.0.3"
 logger = logging.getLogger(__name__)
+
+API_URL = "https://lrclib.net/api/get"
+# (connect, read) seconds. Without a timeout, requests waits forever on a server that stops answering.
+TIMEOUT = (5, 10)
 
 def parse_time(timestamp: str) -> float:
     minute = int(timestamp[0:2])
@@ -36,14 +40,15 @@ class LRC:
         :type album_name: str
         :param duration: Duration of the song in seconds (required by LRCLIB)
         :type duration: int | float
+        :raises requests.Timeout: LRCLIB took longer than TIMEOUT to connect or to answer
         """
     
-        response = get("https://lrclib.net/api/get", {
+        response = get(API_URL, {
             "track_name": track_name,
             "artist_name": artist_name,
             "album_name": album_name,
             "duration": duration
-        })
+        }, timeout=TIMEOUT)
         match response.status_code:
             case 404:
                 raise KeyError("Failed to find specified track")
@@ -56,9 +61,9 @@ class LRC:
                 raise Exception("Something went wrong")
     @classmethod
     def get_lyrics_cached(cls, id: int) -> str:
-        response = get("https://lrclib.net/api/get", {
+        response = get(API_URL, {
             "id": id
-        })
+        }, timeout=TIMEOUT)
         match response.status_code:
             case 404:
                 raise KeyError("Failed to find specified track")
