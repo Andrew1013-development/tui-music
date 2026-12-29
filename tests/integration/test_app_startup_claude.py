@@ -68,6 +68,25 @@ async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, 
         assert Configuration("config.toml").first_start is False  # saved, so the next launch skips the wizard
 
 
+async def test_finishing_setup_unmounts_the_wizard_and_stops_its_audio(make_real_app, monkeypatch):
+    teardowns = []
+    class FakeSetupAudio(MagicMock):
+        def teardown(self):
+            teardowns.append(self)
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", FakeSetupAudio)
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert (wizard.is_attached, wizard.is_running) == (False, False)  # removed, so its timers stopped
+        assert len(teardowns) == 1  # the background music stopped with it
+        assert not any(isinstance(s, FirstSetupScreen) for s in app.screen_stack)
+
+
 def add_songs(app, sample_song, titles):
     return {t: app.db.add_song(dataclasses.replace(sample_song, title=t, filepath=f"/{t}.mp3", plays=0)) for t in titles}
 

@@ -6,6 +6,7 @@ from app.core.config import Configuration
 from app.core.controller import LibraryController
 from app.core.database import Database
 from app.core.orchestrator import MessageOrchestrator
+from app.ui.first_setup import FirstSetupScreen
 from app.core.textual.messages import (
     AppMessage,
     AppStart,
@@ -161,13 +162,18 @@ class TestDatabaseUpdateDispatch:
 
 
 class TestAppStartDispatch:
+    @pytest.fixture(autouse=True)
+    def no_setup_audio(self, monkeypatch):  # AppStart builds a FirstSetupScreen, which opens setup audio
+        monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     async def test_first_start_true_pushes_first_setup_screen(self, make_app):
         app = make_app(first_start=True)
         mo = MessageOrchestrator(app)
 
         await mo.orchestrate(AppStart())
 
-        assert app.call_order == ["pop_screen", ("push_screen", "first-setup")]
+        assert app.call_order[0] == "pop_screen"
+        (_, screen), = app.call_order[1:]
+        assert isinstance(screen, FirstSetupScreen)  # a fresh instance, so finishing setup can remove it
     async def test_first_start_false_pushes_main_screen(self, make_app):
         app = make_app(first_start=False)
         mo = MessageOrchestrator(app)

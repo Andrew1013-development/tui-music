@@ -38,7 +38,8 @@ class MessageOrchestrator:
         if isinstance(message, AppStart):
             self.app.pop_screen()
             if self.app.cf.first_start:
-                self.app.push_screen("first-setup")
+                from ..ui.first_setup import FirstSetupScreen  # here, so app.core never imports app.ui at load
+                self.app.push_screen(FirstSetupScreen())  # a fresh one, not installed, so finishing removes it
             else:
                 self.app.push_screen("main")
         if isinstance(message, AppExit):

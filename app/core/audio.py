@@ -88,6 +88,7 @@ class SetupAudioPlayback:
             self._bgm.stop()
         if self._sfx.active:
             self._sfx.stop()
+        logger.info("setup audio stopped")
     def toggle_bgm_mute(self) -> None:
         self._set_bgm_volume(0.0 if self._bgm.volume else self.BGM_VOLUME)
     def _set_bgm_volume(self, vol: float):

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans to carry out this plan one milestone at a time. Steps use checkbox (`- [ ]`) syntax.
 
-Date: 2026-12-29 · Branch: `library-controller` (Phase 4 of `PLAN.md` in progress, uncommitted) · Status: **draft, nothing implemented**
+Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1 and M2 done**
 
 **Goal:** a new user, a returning user, and a user who pressed Reset can all get through first setup and land in a working app. Bad config, existing data, import errors and empty folders must not crash setup, mix two libraries or leave setup sounds and timers running.
 
@@ -92,7 +92,7 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M1: A config file that cannot brick startup (S2, S15; old A9)
 
-**Status:** done on 2026-12-29, not committed. Where it differs from the steps below:
+**Status:** done and committed on 2026-12-29 (`7f7bf31`). Where it differs from the steps below:
 - S15 was added. `save()` writes UTF-8. A file that is not valid UTF-8 is read again in the locale encoding (what older versions wrote) and rewritten as UTF-8, so the user keeps their settings. Only a file that fails both is backed up. A UTF-8 BOM is accepted.
 - A section that is not a table (for example `playback = 5`) is replaced with its defaults.
 - `_create_config` is gone. The defaults live in `_defaults()` in `app/core/config.py`, and `CLAUDE.md` and `docs/ROADMAP.md` now point there. Module `__version__` is `v0.0.5`.
@@ -127,6 +127,11 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** the three probe files from the audit (empty, partial, corrupt) each start the real app into the wizard (`drive.py --first-start` after overwriting `config.toml`). The corrupt one leaves a `.bad-*` backup.
 
 ### M2: The wizard ends when setup ends (S1)
+
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- Textual never sets `is_mounted` back to False when it removes a screen, so the test asserts `is_attached` and `is_running` are both False instead. Before the fix both were True.
+- `TestAppStartDispatch` in `test_orchestrator_claude.py` now builds a real `FirstSetupScreen`, so an autouse fixture replaces `SetupAudioPlayback` there.
+- Verified with `drive.py --first-start` through all 7 pages: `setup audio stopped` is logged 0.5 s after `AppRestart`, while the main screen stays open 3 s more.
 
 **Files:** modify `main.py` (`SCREENS`), `app/core/orchestrator.py` (`AppStart` branch). Tests: `tests/integration/test_app_startup_claude.py`, `tests/integration/test_orchestrator_claude.py`.
 
