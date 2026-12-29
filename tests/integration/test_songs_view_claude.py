@@ -1,4 +1,4 @@
-from unittest.mock import PropertyMock, call, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 from textual.widgets import Label
@@ -6,6 +6,7 @@ from textual.widgets import Label
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
 from app.core.models import Song
 from app.core.online.lrc import LRCLyric
+from app.core.online.presence import CLIENT_ID, RichPresence
 from just_playback.playback import MiniaudioError
 
 
@@ -190,6 +191,31 @@ class TestSongsViewRowSelection:
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
                 assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
+    async def test_presence_is_not_updated_when_rich_presence_is_off(self, make_harness_app, fake_db, fake_ap, real_cf):
+        # play_song still tells RichPresence the song (so turning it on mid-song shows it); RichPresence
+        # itself sends nothing while off. Built as main.py builds it, with a fake in place of the Discord connection.
+        real_cf.rich_presence = False
+        discord = MagicMock()
+        rp = RichPresence(CLIENT_ID, enabled=real_cf.rich_presence, presence_factory=discord)
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=""):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                fake_ap.play.assert_called_once_with(song.filepath)  # the song did play
+                discord.assert_not_called()  # but nothing connected to Discord
+                assert rp.enabled is False
+        rp.shutdown()
     async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
         # matches parse_lyrics's regex, so LyricsView legitimately ends up

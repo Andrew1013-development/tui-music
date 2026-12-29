@@ -1,25 +1,34 @@
 import sqlite3
 import threading
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock, call, create_autospec
 
 from textual.app import App
-from textual.widgets import Button, Input, RadioButton, RadioSet, Static
+from textual.widgets import Button, Input, RadioButton, RadioSet, Static, Switch
+from textual.widgets._footer import FooterKey
 
+from app.core.audio import AudioPlayback
+from app.core.config import Configuration
 from app.core.controller import LibraryController
-from app.ui.first_setup import FirstSetupScreen, SpinnerWithText, StatsCard
+from app.core.online.presence import RichPresence
+from app.ui.first_setup import TIP_DELAY, FirstSetupScreen, Page, SpinnerWithText, StatsCard, TipCard
 
 STYLES = Path(__file__).parents[2] / "app" / "ui" / "styles"
 
 
 class SetupApp(App):
-    CSS_PATH = [str(STYLES / "pages/welcome.tcss"), str(STYLES / "components/file.tcss"), str(STYLES / "components/theme.tcss")]
+    CSS_PATH = [
+        str(STYLES / "pages/welcome.tcss"), str(STYLES / "components/file.tcss"),
+        str(STYLES / "components/theme.tcss"), str(STYLES / "components/options.tcss"),
+    ]
 
     def __init__(self, cf, db):
         super().__init__()
         self.cf = cf
         self.db = db
         self.library = LibraryController(self) # real writes; the refreshes it posts go unhandled, as before MainScreen exists
+        self.ap = create_autospec(AudioPlayback, instance=True, spec_set=True) # the app's player, idle during setup
+        self.rp = create_autospec(RichPresence, instance=True, spec_set=True) # never the real Discord connection
     def on_mount(self):
         self.push_screen(FirstSetupScreen())
 
@@ -33,9 +42,12 @@ async def settle(app, pilot):
     await pilot.pause()
 
 async def to_scanning(pilot, screen):
-    for _ in range(5):
+    await to_page(pilot, screen, "library-scanning")
+
+async def to_page(pilot, screen, page_id):
+    for _ in range(screen.PAGE_IDS.index(page_id)):
         await click(pilot, "#next_button")
-    assert screen.PAGE_IDS[screen.cur_page] == "library-scanning"
+    assert screen.PAGE_IDS[screen.cur_page] == page_id
 
 def text(screen, selector):
     return str(screen.query_one(selector).content)
@@ -470,3 +482,102 @@ async def test_empty_folder_after_an_import_says_the_library_keeps_its_songs(tmp
         assert "No music found" in text(screen, "#title")
         assert "Your library keeps its 2 songs." in text(screen, "#title")
         assert db.library_count == 2
+
+
+async def test_playback_choices_are_saved(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(tmp_path)
+    real_cf.resume = True
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_page(pilot, screen, "playback-settings")
+        assert screen.query_one("#playback-settings").query_one("PlaybackOptions")  # the same controls as Settings
+
+        await click(pilot, "#resume")
+        assert real_cf.resume is False
+        assert Configuration(real_cf.config_path).resume is False  # saved to config.toml
+
+
+async def test_online_switches_start_off_and_save(tmp_path, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    (tmp_path / "fresh").mkdir()
+    cf = Configuration(str(tmp_path / "fresh" / "config.toml"))  # a fresh install's defaults
+    cf.library_path = str(tmp_path)
+    app = SetupApp(cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_page(pilot, screen, "online")
+        page = screen.query_one("#online")
+        assert page.query_one("OnlineOptions")
+        assert [page.query_one(f"#{name}", Switch).value for name in ("rich_presence", "lrc", "last_fm")] == [False] * 3
+        assert not any("album art" in str(s.content) for s in page.query(Static))  # no such feature
+
+        await pilot.press("slash")  # open the tip now: appearing later, it narrows the page and can move a switch mid-click
+        await click(pilot, "#lrc")
+        assert cf.lrc is True
+        assert Configuration(cf.config_path).lrc is True
+        await click(pilot, "#rich_presence")
+        await click(pilot, "#rich_presence")
+        assert app.rp.set_enabled.call_args_list == [call(True, ANY), call(False, ANY)]  # Discord follows the switch at once
+        assert cf.rich_presence is False
+
+
+def tip_shown(screen) -> bool:
+    return screen.query_one(f"#{screen.PAGE_IDS[screen.cur_page]}", Page).query_one(TipCard).display
+
+
+async def test_escape_hides_the_tip(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(tmp_path)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await pilot.press("slash")
+        assert tip_shown(screen)
+        await pilot.press("escape")
+        assert not tip_shown(screen)
+        await pilot.pause(TIP_DELAY + 0.3)
+        assert not tip_shown(screen)  # the delayed first display does not bring it back
+
+
+async def test_slash_toggles_the_tip_from_the_next_button(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(tmp_path)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        nxt = screen.query_one("#next_button", Button)
+        nxt.focus()
+        await pilot.pause()
+        shown = []
+        for _ in range(3):
+            await pilot.press("slash")
+            shown.append(tip_shown(screen))
+        assert shown == [True, False, True]  # it comes back after being hidden
+        await pilot.press("escape")
+        assert not tip_shown(screen)
+        assert app.focused is nxt
+        assert ("/", "Show/hide tip") in [(key.key_display, key.description) for key in screen.query(FooterKey)]
+
+
+D5_TIPS = [
+    "Press [yellow]/[/yellow] to show or hide these tips, and [yellow]m[/yellow] to mute the music.",
+    "The theme changes straight away. You can change it later in [yellow]Settings[/yellow].",
+    "Pick the folder that holds your music. Subfolders are included. TUIMusic reads [yellow].mp3, .flac, .aac and .wav[/yellow] files and never changes them.",
+    "These are only defaults. You can change every one later in [yellow]Settings[/yellow].",
+    "Each service stays off until you turn it on, and needs an Internet connection.",
+    "Importing reads the tags of each file. Your files are not moved or changed.",
+    "Press [yellow]ctrl+p[/yellow] to open the command palette.",
+]
+
+
+async def test_tips_have_no_placeholder_text(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(tmp_path)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        tips = [screen.query_one(f"#{page_id}", Page).text_tip for page_id in screen.PAGE_IDS]
+        assert not [tip for tip in tips if any(word in tip.lower() for word in ("aircraft", "weapon", "wingmen"))]
+        assert tips == D5_TIPS  # the copy the owner approved (plan D5), in page order

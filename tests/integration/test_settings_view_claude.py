@@ -7,6 +7,8 @@ from textual.widgets import Switch, Select, Input, RadioSet, RadioButton
 from textual.widgets.select import InvalidSelectValueError
 
 from app.ui.pages.settings import SettingsPage
+from app.ui.components.options import OnlineOptions, PlaybackOptions
+from app.core.config import Configuration
 from app.core.textual.messages import AppReset
 
 
@@ -130,6 +132,36 @@ class TestSettingsPageInputHandling:
             vol_input = app.query_one("#volume_interval", Input)
             vol_input.value = ""
             await pilot.pause()
+            assert real_cf.volume_interval == 5
+
+
+class TestSettingsPageSharedOptions:
+    async def test_settings_still_saves_playback_and_online(self, make_harness_app, fake_db, real_cf):
+        # the controls first setup also shows, covering the ones the older tests above don't toggle
+        real_cf.resume = True
+        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            page = app.query_one(SettingsPage)
+            playback, online = page.query_one(PlaybackOptions), page.query_one(OnlineOptions)
+            playback.query_one("#resume", Switch).toggle()
+            playback.query_one("#playback_interval", Input).value = "15"
+            online.query_one("#lrc", Switch).toggle()
+            online.query_one("#last_fm", Switch).toggle()
+            await pilot.pause()
+            saved = Configuration(real_cf.config_path)
+            assert (saved.resume, saved.playback_interval, saved.lrc, saved.last_fm) == (False, 15, True, True)
+    async def test_a_sign_alone_in_a_step_box_is_not_saved(self, make_harness_app, fake_db, real_cf):
+        # the integer box accepts "-" and "+" on their own; int() of either used to crash the app
+        real_cf.volume_interval = 5
+        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            vol_input = app.query_one("#volume_interval", Input)
+            vol_input.value = ""
+            await pilot.pause()
+            vol_input.focus()
+            await pilot.press("minus")
+            await pilot.pause()
+            assert vol_input.value == "-"
             assert real_cf.volume_interval == 5
 
 
