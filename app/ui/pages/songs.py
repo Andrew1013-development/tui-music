@@ -67,9 +67,13 @@ class SongsView(SongTable):
         self.cursor_type = "row"
         self.fixed_columns = 1
         self.songs = self.app.db.get_all_songs()
-    def play_song(self, song: Song):
-        super().play_song(song)
+    def play_song(self, song: Song, position: float = 0.0, paused: bool = False):
+        super().play_song(song, position, paused)
         self.update_lyrics(song)
+    def listed_songs(self) -> list[Song]:
+        """The songs the table shows (a search narrows them), in its order."""
+        by_key = {str(song.id): song for song in self.songs}
+        return [by_key[row.key.value] for row in self.ordered_rows]
     def action_rewind(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(-self.app.cf.playback_interval)

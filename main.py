@@ -8,7 +8,6 @@ from textual.logging import TextualHandler
 
 from app.ui.main import MainScreen
 from app.ui.loading import LoadingScreen
-from app.ui.first_setup import FirstSetupScreen
 from app.ui.exiting import ExitingScreen
 
 from app.core.database import Database, UnsupportedDatabaseError
@@ -16,6 +15,7 @@ from app.core.audio import AudioPlayback
 from app.core.config import Configuration
 from app.core.online.presence import CLIENT_ID, RichPresence
 from app.core.misc import suy
+from app.core.helpers import apply_log_level
 from app.core.textual.messages import AppMessage
 from app.core.orchestrator import MessageOrchestrator
 from app.core.controller import LibraryController
@@ -57,12 +57,12 @@ class TUIMusic(App[None]):
         # components
         "./app/ui/styles/components/theme.tcss",
         "./app/ui/styles/components/file.tcss",
+        "./app/ui/styles/components/options.tcss",
     ]
     SCREENS = {
         "main": MainScreen,
         "loading": LoadingScreen,
         "exiting": ExitingScreen,
-        "first-setup": FirstSetupScreen,
     }
 
     def __init__(self):
@@ -73,6 +73,7 @@ class TUIMusic(App[None]):
             sys.exit(str(e))
         self.ap = AudioPlayback()
         self.cf = Configuration()
+        apply_log_level(self.cf.logging_level)
         self.rp = RichPresence(CLIENT_ID, enabled=self.cf.rich_presence) # connects to Discord only while the setting is on
         self.mo = MessageOrchestrator(self)
         self.library = LibraryController(self) # every library write goes through here

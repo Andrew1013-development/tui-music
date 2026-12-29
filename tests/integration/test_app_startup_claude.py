@@ -1,6 +1,9 @@
+import asyncio
 import dataclasses
 import importlib
 import logging
+import random
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -8,11 +11,14 @@ import pytest
 from textual.widgets import OptionList, TabbedContent
 
 from app.core.config import Configuration
+from app.core.helpers import format_time
 from app.core.models import Playlist
-from app.core.textual.messages import AppRestart, DatabaseUpdate
+from app.core.shuffle import NEVER_REPEAT, TRUE_RANDOM, Shuffler
+from app.core.textual.messages import AppExit, AppRestart, AppStart, DatabaseUpdate
 from app.core.tracker import PlayCounted
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
+from app.ui.modals import ResetModal
 
 
 @pytest.fixture
@@ -34,12 +40,32 @@ def make_real_app(tmp_path, monkeypatch):
 
 
 async def wait_for_screen(app, pilot, screen_class):
-    for _ in range(60):  # the loading screen hands off after 2.5 s
+    for _ in range(60):  # 6 s, generous: building MainScreen takes under 1 s
         if isinstance(app.screen, screen_class):
             await pilot.pause()  # the screen is active before its widgets are composed
             return
         await pilot.pause(0.1)
     raise AssertionError(f"never reached {screen_class.__name__}, stuck on {type(app.screen).__name__}")
+
+
+@pytest.mark.parametrize("first_start, first_screen", [(False, MainScreen), (True, FirstSetupScreen)])
+async def test_startup_and_quit_have_no_fixed_wait(make_real_app, first_start, first_screen):
+    app = make_real_app(first_start=first_start)
+    sent = {}
+    def record(message):  # not the time to the first screen, which is mostly MainScreen building itself
+        if isinstance(message, (AppStart, AppExit)):
+            sent.setdefault(type(message), time.monotonic())
+    started = time.monotonic()
+    async with app.run_test(size=(160, 50), message_hook=record) as pilot:
+        await wait_for_screen(app, pilot, first_screen)
+        assert sent[AppStart] - started < 1.0  # the loading screen hands off as soon as it mounts
+
+        started = time.monotonic()
+        await pilot.press("ctrl+q")  # through the exiting screen
+        while app.return_code is None and time.monotonic() - started < 5:
+            await asyncio.sleep(0.01)
+        assert app.return_code == 0
+        assert sent[AppExit] - started < 1.0
 
 
 async def test_normal_start_builds_one_visible_main_screen(make_real_app, sample_song):
@@ -54,6 +80,25 @@ async def test_normal_start_builds_one_visible_main_screen(make_real_app, sample
         assert app.screen.query_one("#songs_view").row_count == 1  # the refresh reached the visible screen
 
 
+async def test_loop_and_logging_level_apply_at_launch(make_real_app):
+    cf = Configuration("config.toml")
+    cf.loop, cf.logging_level = True, logging.WARNING
+    app = make_real_app(first_start=False)
+    assert logging.root.level == logging.WARNING  # read with the config, before the first screen
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.ap.toggle_loop.assert_called_with(True)  # the player loops, not only the label
+        assert str(app.screen.query_one("#loop").content) == "Loop: on"
+
+
+@pytest.mark.parametrize("level", ["loud", -1.5])
+def test_a_bad_logging_level_in_config_does_not_stop_the_app(make_real_app, level):
+    Configuration("config.toml").logging_level = level  # edited by hand
+    before = logging.root.level
+    make_real_app(first_start=False)
+    assert logging.root.level == before
+
+
 async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, sample_song):
     app = make_real_app(first_start=True)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -66,6 +111,193 @@ async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, 
         assert app.screen.query_one("#songs_view").row_count == 1
         assert app.cf.first_start is False
         assert Configuration("config.toml").first_start is False  # saved, so the next launch skips the wizard
+
+
+async def test_finishing_setup_unmounts_the_wizard_and_stops_its_audio(make_real_app, monkeypatch):
+    teardowns = []
+    class FakeSetupAudio(MagicMock):
+        def teardown(self):
+            teardowns.append(self)
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", FakeSetupAudio)
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert (wizard.is_attached, wizard.is_running) == (False, False)  # removed, so its timers stopped
+        assert len(teardowns) == 1  # the background music stopped with it
+        assert not any(isinstance(s, FirstSetupScreen) for s in app.screen_stack)
+
+
+async def setup_workers_done(app, pilot):
+    for worker in [w for w in app.workers if w.group in ("scan", "import")]:  # not the folder tree's loader, which never finishes
+        await worker.wait()
+    await pilot.pause()
+
+
+async def reset_from_settings(app, pilot):
+    """Settings tab, Reset, then confirm in the ResetModal."""
+    app.screen.query_one(TabbedContent).active = "settings"
+    await pilot.pause()
+    app.screen.query_one("#reset-button").scroll_visible(animate=False)
+    await pilot.pause()
+    await pilot.click("#reset-button")
+    await wait_for_screen(app, pilot, ResetModal)
+    await pilot.click("#confirm-reset")
+    await wait_for_screen(app, pilot, FirstSetupScreen)
+
+
+async def test_confirmed_reset_opens_a_fresh_wizard(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    app.cf.theme = "tokyo-night"
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        old_main = app.screen
+        assert app.theme == "tokyo-night"
+        app.ap.playing = True  # a song is playing
+
+        await reset_from_settings(app, pilot)
+        await pilot.pause()
+        wizard = app.screen
+        assert str(wizard.query_one("#setup-progress").content) == "Setup - 1 of 7"
+        assert app.ap.stop.call_count == 1
+        assert app.cf.first_start is True
+        assert Configuration("config.toml").first_start is True  # saved, so quitting now reopens setup
+        assert app.theme == "textual-dark"
+        assert app.db.get_all_songs() == []
+        assert wizard.query_one("#existing-library").display is False  # purged before the wizard counted the library
+        assert (old_main.is_attached, old_main.is_running) == (False, False)  # its stale settings and timers went with it
+        assert sum(isinstance(s, MainScreen) for s in app.screen_stack) == 0
+
+
+async def test_finishing_after_reset_shows_the_new_import(make_real_app, sample_song, tmp_path):
+    folder = tmp_path / "new library"
+    folder.mkdir()
+    for name in ("one.mp3", "two.mp3"):
+        (folder / name).write_bytes(b"")
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        old_main = app.screen
+        await reset_from_settings(app, pilot)
+        wizard = app.screen
+
+        for _ in range(2):
+            await pilot.click("#next_button")
+            await pilot.pause(0.3)  # Button ignores clicks during its 0.2 s "-active" effect
+        path_box = wizard.query_one("#library-path")
+        path_box.value = str(folder)
+        path_box.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.cf.library_path == str(folder)
+        for _ in range(3):
+            await pilot.click("#next_button")
+            await pilot.pause(0.3)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-scanning"
+        await setup_workers_done(app, pilot)
+        await pilot.click("#start-scan")
+        await setup_workers_done(app, pilot)
+        assert str(wizard.query_one("#title").content) == "Imported 2 new songs."
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        assert [s for s in app.screen_stack if isinstance(s, MainScreen)] == [main]
+        assert main.query_one("#songs_view").row_count == 2
+        assert main.query_one("#library_path").value == str(folder)  # Settings shows the folder setup picked, so its Import uses it
+        assert main is not old_main
+        assert app.cf.first_start is False
+
+
+async def tab_to(app, pilot, selector):
+    """Move focus with Tab only, as a keyboard user would."""
+    target = app.screen.query_one(selector)
+    for _ in range(40):
+        if app.focused is target:
+            return
+        await pilot.press("tab")
+    raise AssertionError(f"Tab never reached {selector}; focus is on {app.focused!r}")
+
+
+async def press_next(app, pilot, times=1):
+    await tab_to(app, pilot, "#next_button")
+    for _ in range(times):
+        await pilot.press("enter")
+        await pilot.pause(0.3)  # Button ignores enter, like a click, during its 0.2 s "-active" effect
+
+
+async def test_wizard_can_be_finished_with_keyboard_only(make_real_app, tmp_path):
+    folder = tmp_path / "keyboard library"
+    folder.mkdir()
+    for name in ("one.mp3", "two.mp3"):
+        (folder / name).write_bytes(b"")
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+        await press_next(app, pilot, times=2)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-selection"
+
+        await tab_to(app, pilot, "#library-path")
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await pilot.pause()
+        assert app.cf.library_path == str(folder)
+
+        await press_next(app, pilot, times=3)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-scanning"
+        await setup_workers_done(app, pilot)
+        await tab_to(app, pilot, "#start-scan")
+        await pilot.press("enter")
+        await setup_workers_done(app, pilot)
+        assert str(wizard.query_one("#title").content) == "Imported 2 new songs."
+
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "setup-finished"
+        await tab_to(app, pilot, "#restart-button")
+        await pilot.press("enter")
+        await wait_for_screen(app, pilot, MainScreen)
+        assert app.screen.query_one("#songs_view").row_count == 2
+        assert Configuration("config.toml").first_start is False
+
+
+async def test_reset_shows_default_choices_in_setup_and_setup_choices_in_settings(make_real_app, sample_song, tmp_path):
+    folder = tmp_path / "after reset"
+    folder.mkdir()
+    Configuration("config.toml").remember = False
+    Configuration("config.toml").lrc = True
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        assert (app.screen.query_one("#remember").value, app.screen.query_one("#lrc").value) == (False, True)
+
+        await reset_from_settings(app, pilot)
+        wizard = app.screen
+        assert wizard.query_one("#remember").value is True  # the wizard's pages read the reset config
+        assert wizard.query_one("#lrc").value is False
+        await press_next(app, pilot, times=2)
+        await tab_to(app, pilot, "#library-path")  # Reset restored the default ~/Music, which may not exist
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "playback-settings"
+        wizard.query_one("#resume").toggle()  # a choice made in setup
+        await pilot.pause()
+        assert app.cf.resume is False
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        assert main.query_one("#remember").value is True  # defaults, not the values from before Reset
+        assert main.query_one("#lrc").value is False
+        assert main.query_one("#resume").value is False  # and the choice made in setup
+        saved = Configuration("config.toml")
+        assert (saved.remember, saved.lrc, saved.resume) == (True, False, False)
 
 
 def add_songs(app, sample_song, titles):
@@ -152,7 +384,7 @@ async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_
     monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
-    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None)
     song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0, plays=0, completions=0))
 
     async with app.run_test(size=(160, 50)) as pilot:
@@ -195,7 +427,7 @@ async def test_listening_time_is_saved_on_song_change_and_shown_in_statistics(ma
     monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
-    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None)
     for title in ("A", "B"):
         app.db.add_song(dataclasses.replace(sample_song, title=title, filepath=f"{sample_song.filepath}.{title}", duration=100.0))
 
@@ -240,7 +472,7 @@ async def test_discord_presence_changes_only_on_pause_resume_loop_and_end(make_r
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
     app.ap = SimpleNamespace(
-        current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None,
+        current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None,
         pause=lambda: setattr(app.ap, "playing", False), resume=lambda: setattr(app.ap, "playing", True),
     )
     song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0))
@@ -294,3 +526,262 @@ async def test_discord_presence_starts_only_when_the_setting_is_on(tmp_path, mon
         for h in logging.root.handlers:
             h.close()
         logging.root.handlers[:] = root_handlers
+
+
+def fake_player():
+    """Stands in for AudioPlayback: records each play(path, position, paused) and reports the state a test sets."""
+    ap = SimpleNamespace(current_time=0.0, playing=False, active=False, plays=[], set_volume=lambda v: None, toggle_loop=lambda enabled: None)
+    def play(path, position=0.0, paused=False):
+        ap.plays.append((path, position, paused))
+        ap.current_time, ap.playing, ap.active = position, not paused, True
+    ap.play = play
+    return ap
+
+
+async def quit_app(app, pilot):
+    await pilot.press("ctrl+q")  # through the exiting screen, as a user quits
+    started = time.monotonic()
+    while app.return_code is None and time.monotonic() - started < 5:
+        await asyncio.sleep(0.01)
+    assert app.return_code == 0
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_launch_brings_back_the_song_and_position_from_the_last_quit(make_real_app, sample_song, monkeypatch, resume):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, dataclasses.replace(sample_song, duration=200.0), ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=table.get_row_index(str(ids["B"])))
+        table.action_select_cursor()
+        await pilot.pause()
+        app.ap.current_time = 83.5
+        await quit_app(app, pilot)
+    saved = Configuration("config.toml")
+    assert (saved.last_song_id, saved.last_position) == (ids["B"], 83.5)
+
+    app = make_real_app(first_start=False)
+    app.cf.resume = resume
+    app.ap = fake_player()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        main = app.screen
+        assert app.ap.plays == [("/B.mp3", 83.5, not resume)]  # paused there unless resume is on
+        assert highlighted(main.query_one("#songs_view")) == str(ids["B"])  # F2 goes on from it
+        assert str(main.query_one("#song_name").content) == "B"
+        assert str(main.query_one("#song_playtime").content) == format_time(83.5)
+
+
+async def test_a_restored_song_counts_no_play_by_itself(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0, plays=0, completions=0))
+    app.cf.save_session(song_id, 60.0)
+    app.cf.resume = False
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        main = app.screen
+
+        async def tick(now, position):
+            clock.now, app.ap.current_time = now, position
+            main.track_playback()
+            for worker in [w for w in app.workers if w.name == "count_event"]:
+                await worker.wait()
+
+        for now in range(0, 600, 10):  # ten minutes, paused where the last session ended
+            await tick(now, 60.0)
+        assert (app.db.get_song(song_id).plays, app.db.listened) == (0, 0.0)
+
+        app.ap.playing = True  # Space: 40 s to the end is under the 50 s a play needs
+        for second in range(0, 41, 10):
+            await tick(600 + second, 60.0 + second)
+        app.ap.playing = app.ap.active = False
+        await tick(645, 0.0)
+        assert (app.db.get_song(song_id).plays, app.db.listened) == (0, 40.0)
+
+
+async def test_with_remember_off_launch_starts_fresh_and_quit_forgets(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(sample_song)
+    app.cf.save_session(song_id, 30.0)
+    app.cf.remember = False
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert app.ap.plays == []
+        assert str(app.screen.query_one("#song_name").content) == "----"
+        await quit_app(app, pilot)
+    assert Configuration("config.toml").last_song_id == 0
+
+
+@pytest.mark.parametrize("song_id, position", [(999, 30.0), ("one", 30.0), (1, "half way"), (1, -5.0)])
+async def test_a_song_removed_since_the_last_quit_or_a_bad_session_is_not_restored(make_real_app, sample_song, song_id, position):
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    app.db.add_song(sample_song)  # id 1
+    app.cf.save_session(song_id, position)  # 999: removed since; the rest: config.toml edited by hand
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert app.ap.plays == [] and app.is_running
+
+
+async def test_without_shuffle_f2_and_f1_move_one_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        for key in ("f2", "f2", "f1"):
+            await pilot.press(key)
+            await pilot.pause()
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3", "/B.mp3", "/C.mp3", "/B.mp3"]
+
+
+async def test_with_shuffle_on_f2_picks_by_the_chosen_algorithm_and_f1_goes_back(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    titles = ["A", "B", "C", "D", "E"]
+    add_songs(app, sample_song, titles)
+    app.cf.shuffle, app.cf.shuffle_algorithm = True, NEVER_REPEAT
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        main.shuffler = MagicMock(wraps=Shuffler(random.Random(5)))
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        for _ in range(4):
+            await pilot.press("f2")
+            await pilot.pause()
+        played = [path for path, _, _ in app.ap.plays]
+        assert sorted(played) == [f"/{t}.mp3" for t in titles]  # never repeat: each once
+        assert app.db.get_song(int(highlighted(table))).filepath == played[-1]  # the cursor follows
+        assert {c.args[1] for c in main.shuffler.next.call_args_list} == {NEVER_REPEAT}
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert app.ap.plays[-1][0] == played[-2]
+
+        app.cf.shuffle_algorithm = TRUE_RANDOM  # as Settings would: the next press uses it
+        await pilot.press("f2")
+        await pilot.pause()
+        assert main.shuffler.next.call_args.args[1] == TRUE_RANDOM
+
+
+async def end_song(app, pilot):
+    """The song plays to its end with loop off: the player goes inactive, and the next tick sees it."""
+    app.ap.playing = app.ap.active = False
+    app.screen.track_playback()
+    for worker in [w for w in app.workers if w.name == "count_event"]:
+        await worker.wait()
+    await pilot.pause()  # the next song starts from the row selection
+
+
+async def test_a_song_that_ends_starts_the_next_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()
+
+        await end_song(app, pilot)
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3", "/B.mp3"]
+        assert highlighted(table) == str(ids["B"])
+        assert app.rp.update.call_args.args[0].title == "B"
+        assert call.stop() not in app.rp.method_calls  # Discord goes straight to B, with no blank between
+        assert app.db.get_song(ids["A"]).completions == 1
+
+
+async def test_with_shuffle_off_playback_stops_after_the_last_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=table.row_count - 1)
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()
+
+        await end_song(app, pilot)
+        assert [path for path, _, _ in app.ap.plays] == ["/C.mp3"]  # not again, as F2 on the last row would
+        assert app.rp.method_calls == [call.stop()]
+
+
+async def test_with_shuffle_on_a_song_that_ends_starts_the_shufflers_pick(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    titles = ["A", "B", "C", "D", "E"]
+    title_of = {song_id: title for title, song_id in add_songs(app, sample_song, titles).items()}
+    app.cf.shuffle, app.cf.shuffle_algorithm = True, NEVER_REPEAT
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        shuffler, picks = Shuffler(random.Random(5)), []
+        def pick(songs, algorithm):
+            picks.append(shuffler.next(songs, algorithm))
+            return picks[-1]
+        main.shuffler = MagicMock(wraps=shuffler, **{"next.side_effect": pick})
+        table.move_cursor(row=table.row_count - 1)  # the last row stops playback only with shuffle off
+        table.action_select_cursor()
+        await pilot.pause()
+
+        for _ in range(4):
+            await end_song(app, pilot)
+        played = [path for path, _, _ in app.ap.plays]
+        assert played[1:] == [f"/{title_of[song_id]}.mp3" for song_id in picks]
+        assert sorted(played) == [f"/{t}.mp3" for t in titles]  # never repeat: each once
+        assert app.db.get_song(int(highlighted(table))).filepath == played[-1]  # the cursor follows
+
+        await end_song(app, pilot)  # every song played: shuffle starts a new pass rather than stopping
+        assert len(app.ap.plays) == 6
+
+
+async def test_with_loop_on_a_song_that_ends_plays_again_and_the_next_does_not_start(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B"])
+    app.cf.loop = True
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+
+        app.ap.current_time = 50.0
+        main.track_playback()
+        app.ap.current_time = 0.5  # the looping player is back at the start, and still active
+        main.track_playback()
+        for worker in [w for w in app.workers if w.name == "count_event"]:
+            await worker.wait()
+        await pilot.pause()
+        assert app.db.get_song(ids["A"]).completions == 1  # the pass ended
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3"]
+        assert highlighted(table) == str(ids["A"])

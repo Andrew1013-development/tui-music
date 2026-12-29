@@ -1,8 +1,17 @@
-import pytest
+import logging
 from os.path import join
+
+import pytest
 
 from app.core.database import Database
 from app.core.models import Song, Album, Playlist
+
+@pytest.fixture(autouse=True)
+def restore_log_level():
+    """The app sets the root logger's level from config.toml (at launch and from Settings): put it back after each test."""
+    level = logging.root.level
+    yield
+    logging.root.setLevel(level)
 
 @pytest.fixture
 def db(tmp_path) -> Database:

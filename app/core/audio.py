@@ -12,10 +12,23 @@ class AudioPlayback:
     def __init__(self) -> None:
         logger.info("Initializing audio playback device")
         self._playback = Playback()
-    def play(self, path: str) -> None:
-        logger.info(f"Playing file {path}")
-        self._playback.load_file(path)
-        self._playback.play()
+    def play(self, path: str, position: float = 0.0, paused: bool = False) -> None:
+        """Play the file from position seconds; paused loads it there, ready for resume()."""
+        logger.info(f"Playing file {path} from {position} s{" (paused)" if paused else ""}")
+        if not position and not paused:
+            self._playback.load_file(path)
+            self._playback.play()
+            return
+        volume = self._playback.volume
+        self._playback.set_volume(0) # just_playback seeks only once the stream runs: load and start it silent, then jump
+        try:
+            self._playback.load_file(path)
+            self._playback.play()
+            if paused:
+                self._playback.pause()
+            self._playback.seek(position)
+        finally:
+            self._playback.set_volume(volume)
     def pause(self) -> None:
         logger.info("Pausing playback")
         self._playback.pause()
@@ -50,15 +63,12 @@ class AudioPlayback:
 
 class SetupAudioPlayback:
     _bgm: Playback
-    _bgm_volume: float # 0.0 -> 1.0
     _sfx: Playback
 
     # asset paths, relative to this file so they work from any working directory
     ASSETS = Path(__file__).parent.parent / "assets" / "setup"
     BGM_TRACK = str(ASSETS / "bgm.mp3")
     BGM_VOLUME = 0.1
-    SFX_TIP = str(ASSETS / "sfx_tip.wav")
-    SFX_NAVIGATE = str(ASSETS / "sfx_navigate.wav")
     SFX_CONFIRM = str(ASSETS / "sfx_confirm.wav")
     SFX_BACK = str(ASSETS / "sfx_back.wav")
 
@@ -77,10 +87,8 @@ class SetupAudioPlayback:
             return
         self._bgm.load_file(self.BGM_TRACK)
         self._bgm.loop_at_end(True)
-        self._set_bgm_volume(self.BGM_VOLUME)
+        self._bgm.set_volume(self.BGM_VOLUME)
         self._bgm.play()
-    def sfx_tip(self) -> None: self._play_sfx(self.SFX_TIP)
-    def sfx_navigate(self) -> None: self._play_sfx(self.SFX_NAVIGATE)
     def sfx_confirm(self) -> None: self._play_sfx(self.SFX_CONFIRM)
     def sfx_back(self) -> None: self._play_sfx(self.SFX_BACK)
     def teardown(self) -> None:
@@ -88,8 +96,6 @@ class SetupAudioPlayback:
             self._bgm.stop()
         if self._sfx.active:
             self._sfx.stop()
+        logger.info("setup audio stopped")
     def toggle_bgm_mute(self) -> None:
-        self._set_bgm_volume(0.0 if self._bgm.volume else self.BGM_VOLUME)
-    def _set_bgm_volume(self, vol: float):
-        self._bgm_volume = vol
-        self._bgm.set_volume(vol)
+        self._bgm.set_volume(0.0 if self._bgm.volume else self.BGM_VOLUME)

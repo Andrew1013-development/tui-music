@@ -1,3 +1,5 @@
+import logging
+
 from mutagen.id3._frames import TextFrame, NumericPartTextFrame, TimeStampTextFrame
 from hashlib import sha1
 from os import walk, stat
@@ -111,6 +113,13 @@ def format_storage_size(raw_size: int) -> str:
     if raw_size >= 10**3:
         return f"{round(raw_size / 10**3, 2)}KB"
     return f"{round(raw_size, 2)} bytes"
+
+def apply_log_level(level) -> None:
+    """Log from this level on (to tuimusic.log too). A bad value, say from a hand-edited config.toml, is ignored."""
+    try:
+        logging.getLogger().setLevel(level)
+    except (TypeError, ValueError):
+        logging.getLogger(__name__).warning(f"ignoring logging level {level!r}: not a log level")
 
 if __name__ == "__main__":
     pass

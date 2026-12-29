@@ -1,4 +1,4 @@
-from unittest.mock import PropertyMock, call, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 import requests
@@ -7,6 +7,7 @@ from textual.widgets import Label
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
 from app.core.models import Song
 from app.core.online.lrc import LRCLyric
+from app.core.online.presence import CLIENT_ID, RichPresence
 from just_playback.playback import MiniaudioError
 
 
@@ -123,11 +124,11 @@ class TestSongsViewRowSelection:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
-                fake_ap.play.assert_called_once_with("/music/now-playing.mp3")
-                fake_rp.update.assert_called_once_with(song)
+                fake_ap.play.assert_called_once_with("/music/now-playing.mp3", 0.0, False)
+                fake_rp.update.assert_called_once_with(song, 0.0)
                 for second in range(1, 4):  # what ui_timer does 60 times a second
                     app.screen.query_one(PlaybackInfo).update_progress(float(second))
-                assert fake_rp.method_calls == [call.update(song)]  # Discord draws the bar from timestamps
+                assert fake_rp.method_calls == [call.update(song, 0.0)]  # Discord draws the bar from timestamps
                 assert app.screen.ui_timer.resume_calls == 1
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
@@ -191,6 +192,31 @@ class TestSongsViewRowSelection:
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
                 assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
+    async def test_presence_is_not_updated_when_rich_presence_is_off(self, make_harness_app, fake_db, fake_ap, real_cf):
+        # play_song still tells RichPresence the song (so turning it on mid-song shows it); RichPresence
+        # itself sends nothing while off. Built as main.py builds it, with a fake in place of the Discord connection.
+        real_cf.rich_presence = False
+        discord = MagicMock()
+        rp = RichPresence(CLIENT_ID, enabled=real_cf.rich_presence, presence_factory=discord)
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=""):
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                fake_ap.play.assert_called_once_with(song.filepath, 0.0, False)  # the song did play
+                discord.assert_not_called()  # but nothing connected to Discord
+                assert rp.enabled is False
+        rp.shutdown()
     async def test_a_lyrics_timeout_shows_no_lyrics_and_keeps_playing(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         real_cf.lrc = True
         song = make_song(1)

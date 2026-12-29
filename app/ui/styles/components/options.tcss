@@ -1,0 +1,3 @@
+PlaybackOptions, OnlineOptions {
+    height: auto;
+}

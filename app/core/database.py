@@ -6,7 +6,6 @@ from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
 from contextlib import closing, contextmanager
 import logging
-import asyncio
 
 from .models import Song, Album, Artist, Playlist
 
@@ -34,15 +33,9 @@ class Database:
     # library operations
     def _is_song(self, file: str) -> bool:
         return splitext(file)[1][1:].lower() in self.SONG_EXTENSIONS
-    async def scan_library(self, library_path: str) -> int:
-        scan_cnt = 0
-
-        for (_, _, files) in walk(library_path):
-            for file in files:
-                if self._is_song(file):
-                    scan_cnt += 1
-            await asyncio.sleep(0)
-        return scan_cnt
+    def scan_library(self, library_path: str) -> int:
+        """Count the supported audio files under library_path. Walks the whole tree, so run it off the event loop."""
+        return sum(self._is_song(file) for (_, _, files) in walk(library_path) for file in files)
     def import_library(
         self,
         library_path: str,
@@ -156,6 +149,8 @@ class Database:
             cursor = conn.cursor()
             # find song with matching song id
             song_row = cursor.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
+            if song_row is None:
+                return None
             
             # parse artist list from artist ids
             artist_ids = []
@@ -478,6 +473,17 @@ class Database:
         query = "SELECT COALESCE(SUM(listened), 0.0) AS listened FROM songs"
         with closing(self._get_connection()) as conn:
             return conn.execute(query).fetchone()["listened"]
+    def count_library(self) -> tuple[int, int, int]:
+        """The number of songs, and of the albums and artists those songs belong to."""
+        query = """
+            SELECT
+                (SELECT COUNT(*) FROM songs) AS songs,
+                (SELECT COUNT(DISTINCT album_id) FROM songs) AS albums,
+                (SELECT COUNT(DISTINCT artist_id) FROM song_to_artist) AS artists
+        """
+        with closing(self._get_connection()) as conn:
+            row = conn.execute(query).fetchone()
+            return row["songs"], row["albums"], row["artists"]
     @property
     def library_count(self) -> int:
         query = "SELECT COALESCE(COUNT(id), 0) AS library_count FROM songs"

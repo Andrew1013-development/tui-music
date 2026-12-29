@@ -9,6 +9,7 @@ from textual.coordinate import Coordinate
 
 from ..core.database import DuplicatePlaylistError
 from ..core.models import Song, Playlist
+from ..core.textual.messages import AppExit
 from ..core.helpers import format_time
 
 class QuitModal(ModalScreen):
@@ -20,10 +21,29 @@ class QuitModal(ModalScreen):
                 yield Button("No", variant="primary", id="no_button")
     @on(Button.Pressed, "#yes_button")
     def quit_modal(self):
-        self.app.exit()
+        self.post_message(AppExit()) # the orchestrator saves the session first
     @on(Button.Pressed, "#no_button")
     def dismiss_modal(self):
         self.app.pop_screen()
+
+class ResetModal(ModalScreen[bool]):
+    """Asks before Reset empties the library and restores the default settings. Only the Reset button returns True."""
+    AUTO_FOCUS = "#cancel-reset" # Enter straight away keeps everything
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def compose(self) -> ComposeResult:
+        with VerticalGroup():
+            yield Label("Reset TUIMusic?", id="reset-title")
+            yield Static("This deletes every song, playlist and play count from the library and restores the default settings. Your music files are not touched.")
+            with HorizontalGroup(id="reset-buttons"):
+                yield Button("Cancel", variant="primary", id="cancel-reset")
+                yield Button("Reset", variant="error", id="confirm-reset")
+    @on(Button.Pressed, "#confirm-reset")
+    def confirm(self):
+        self.dismiss(True)
+    @on(Button.Pressed, "#cancel-reset")
+    def action_cancel(self):
+        self.dismiss(False)
 
 class PropertiesModal(ModalScreen):    
     song: Song

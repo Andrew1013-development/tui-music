@@ -40,8 +40,8 @@ class FakeAudio:
     @property
     def current_time(self):
         return (time.monotonic() - self._start) % 600 if self.active else 0.0
-    def play(self, path):
-        self.loaded, self.playing, self.active, self._start = path, True, True, time.monotonic()
+    def play(self, path, position=0.0, paused=False):
+        self.loaded, self.playing, self.active, self._start = path, not paused, True, time.monotonic() - position
     def pause(self): self.playing = False
     def resume(self): self.playing = True
     def stop(self): self.playing = self.active = False
