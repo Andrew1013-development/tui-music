@@ -1,0 +1,7 @@
+ThemePicker {
+    height: auto;
+}
+ThemePicker DataTable {
+    height: auto;
+    margin: 1 0;
+}

@@ -1,4 +1,9 @@
-*.db
+database.db
+database.db.bak-v*
 config.toml
-tuimusic.log
+*.log
 __pycache__/
+.pytest_cache/
+.claude/
+.hypothesis/
+.vscode/
