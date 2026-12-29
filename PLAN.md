@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0–6 are done; Phase 7 is left. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: done on 2026-12-29. Every phase is complete. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -197,6 +197,14 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - The verify-tui-music create-playlist journey passes, including the sidebar step that fails today.
 
 ### Phase 7: Verify and record
+
+**Status:** done on 2026-12-29. Results:
+
+- Full suite: 315 passed. Formal check (`tests/formal`): 5 passed.
+- verify-tui-music journeys: playback (play, loop, shuffle, volume, next and a relaunch), create playlist (create, sidebar, back, relaunch) and settings (`remember` toggle survives a relaunch) all pass.
+- Play counting in the real app: a 20 s seed song of unknown length finished with plays 0 and completions 1. A 35 s silent WAV added through Settings > Update showed plays 1 after 33 s, in `db.json` and in the visible row.
+- `tests/formal/test_library_sync.py` now drives `LibraryController`, the app's write path, instead of `Database` writes. A scratch break of `LibraryController.update_library` was caught, then reverted.
+- `docs/ROADMAP.md` had already dropped the SQLAlchemy and Alembic items in the 2026-12-29 audit, so this phase only marked the data layer item done.
 
 1. Run the full suite, the formal check (`tests/formal`, 5 passed) and the verify-tui-music journeys for playback, create playlist and settings.
 2. Bring the sync point in `.claude/skills/verify-library-sync/SKILL.md` up to date: add the migration runner and the controller to its coverage table, and record new file hashes.

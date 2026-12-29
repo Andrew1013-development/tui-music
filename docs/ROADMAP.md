@@ -7,7 +7,7 @@ Status: `[x]` done · `[~]` partly done · `[ ]` not started
 ## Near future - v1.0.0 (initial release)
 
 Revision 10 (work-in-progress):
-- [x] (Database) Data layer rework, see `PLAN.md`: stdlib `sqlite3` migrations tracked with `PRAGMA user_version` (with backups), albums keyed by name and album artist, play counting by listening time (the last.fm rule), one `MainScreen`, and `LibraryController` owning every write. Left: Phase 7 (verify and record).
+- [x] (Database) Data layer rework, see `PLAN.md`: stdlib `sqlite3` migrations tracked with `PRAGMA user_version` (with backups), albums keyed by name and album artist, play counting by listening time (the last.fm rule), one `MainScreen`, and `LibraryController` owning every write. Done on 2026-12-29.
 - [~] Online integrations
     - [~] Discord Rich Presence. Works, but runs even when `rich_presence` is off, sends an update on every UI tick (60 Hz; Discord accepts about one per 15 s), and pause and resume do nothing. Fix, 1–1.5.
     - [~] LRCLIB (lyrics). Fetching and synced parsing work. Left: honour the `lrc` flag, add a request timeout, show plain lyrics, cache results and scroll to the current line. Fix, 1.5–2.5.

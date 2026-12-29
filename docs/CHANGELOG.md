@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Added
+- Database upgrades: schema changes ship as numbered migrations, and `database.db` is backed up to `database.db.bak-v<version>` before each upgrade.
+
+### Changed
+- A play counts once you have listened to half a song or 4 minutes of it, whichever comes first, instead of when you select it. Songs of 30 seconds or less count when they finish. Completions are counted too.
+- Albums are identified by name and album artist, so two artists' "Greatest Hits" are two albums.
+- Song tables keep your place when they refresh.
+- Settings' Update runs in the background, like Import, so the app stays responsive.
+
+### Fixed
+- Playlist durations add up song lengths.
+- A new playlist shows in the sidebar at once, and edits and added songs show in the open playlist.
+- Renaming a playlist to a taken name shows an error and changes nothing.
+- Reset no longer crashes.
+- Update no longer removes songs with uppercase extensions, and files with dots in their names are now imported.
+- A file with no extension, or a truncated FLAC, no longer stops an import or update.
+
 ## v0.0.1-10-??? - 2026-10-15
 
 ### Added
