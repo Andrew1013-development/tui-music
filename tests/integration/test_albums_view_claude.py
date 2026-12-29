@@ -1,5 +1,6 @@
+from textual.containers import Container
 from textual.coordinate import Coordinate
-from textual.widgets import ContentSwitcher, DataTable
+from textual.widgets import ContentSwitcher, DataTable, Static, TabbedContent, TabPane
 
 import pytest
 
@@ -36,18 +37,15 @@ class TestAlbumsGridNavigation:
     (0 < n < GRID_SIZE, column 0, where the resulting negative index is
     out of range even via negative indexing).
     """
-    async def test_empty_library_crashes_on_focus(self, make_harness_app, fake_db):
-        # Most severe finding: confirmed to crash automatically, with no
-        # explicit navigation keypress needed at all -- AlbumsPage.on_focus
-        # -> visible_content.focus() -> AlbumsGrid.on_focus() ->
-        # self.children[self.current_index] on an empty NodeList. A brand
-        # new install with zero imported albums crashes the instant the
-        # Albums tab receives focus.
+    async def test_focusing_a_grid_with_no_albums_does_nothing(self, make_harness_app, fake_db):
+        # an empty library, or a grid not built yet: it used to crash on self.children[self.current_index]
         fake_db.get_all_albums.return_value = []
         app = make_harness_app(AlbumsPage(), db=fake_db)
-        with pytest.raises(IndexError):
-            async with app.run_test() as pilot:
-                await pilot.pause()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.query_one(AlbumsGrid).focus()
+            await pilot.pause()
+            assert app.query_one(AlbumsGrid).has_focus
     async def test_up_from_top_row_crashes_when_library_smaller_than_grid_width(self, make_harness_app, fake_db):
         # n=1: only one album total, in column 0. Pressing Up computes
         # current_index = 0 - 5 = -5, and the "undo the wraparound"
@@ -132,6 +130,69 @@ class TestAlbumsGridNavigation:
             grid.current_index = 0
             grid.action_navigate(-1, 0)
             assert grid.current_index == 4
+
+
+class _AlbumsInATab(Container):
+    """The Albums page behind a second tab, as in MainScreen, where Songs shows first."""
+    def compose(self):
+        with TabbedContent(initial="songs"):
+            with TabPane("Songs", id="songs"):
+                yield Static("songs")
+            with TabPane("Albums", id="albums"):
+                yield AlbumsPage()
+
+
+class TestAlbumsGridBuildsWhenShown:
+    # hundreds of album widgets slow every screen operation, even behind a hidden tab
+    async def test_the_grid_is_built_only_when_its_tab_is_first_shown(self, make_harness_app, fake_db):
+        fake_db.get_all_albums.return_value = make_albums(7)
+        app = make_harness_app(_AlbumsInATab(), db=fake_db)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert len(app.query(AlbumsWidget)) == 0
+            settled = []
+            app.screen.settle = lambda: settled.append(len(app.query(AlbumsWidget)))
+
+            app.query_one(TabbedContent).active = "albums"
+            await pilot.pause()
+            await pilot.pause()
+            assert len(app.query(AlbumsWidget)) == 7
+            assert settled == [7]  # then frozen out of the garbage collector's walk
+    async def test_a_refresh_while_hidden_waits_until_the_tab_is_shown_again(self, make_harness_app, fake_db):
+        fake_db.get_all_albums.return_value = make_albums(3)
+        app = make_harness_app(_AlbumsInATab(), db=fake_db)
+        async with app.run_test() as pilot:
+            tabs = app.query_one(TabbedContent)
+            tabs.active = "albums"
+            await pilot.pause()
+            await pilot.pause()
+            tabs.active = "songs"
+            await pilot.pause()
+
+            app.query_one(AlbumsGrid).albums = make_albums(5)
+            await pilot.pause()
+            assert len(app.query(AlbumsWidget)) == 3
+            tabs.active = "albums"
+            await pilot.pause()
+            await pilot.pause()
+            assert len(app.query(AlbumsWidget)) == 5
+    async def test_a_refresh_while_shown_rebuilds_at_once(self, make_harness_app, fake_db):
+        fake_db.get_all_albums.return_value = make_albums(3)
+        app = make_harness_app(AlbumsPage(), db=fake_db)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.query_one(AlbumsGrid).albums = make_albums(4)
+            await pilot.pause()
+            await pilot.pause()
+            assert len(app.query(AlbumsWidget)) == 4
+    async def test_each_album_is_one_widget_showing_its_name_artist_and_year(self, make_harness_app, fake_db):
+        fake_db.get_all_albums.return_value = [Album(id=1, name="My [Album]", artist="My Artist", year=2020)]
+        app = make_harness_app(AlbumsPage(), db=fake_db)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            widget = app.query_one(AlbumsWidget)
+            assert len(widget.children) == 0
+            assert str(widget.render()).splitlines()[1:] == ["My [Album]", "My Artist", "2020"]  # under the colour block
 
 
 class TestAlbumsWidgetSelection:

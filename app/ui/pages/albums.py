@@ -4,6 +4,7 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll, Grid, HorizontalGroup, VerticalGroup, Vertical
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Static, Label, DataTable
+from textual.content import Content
 from textual.reactive import reactive
 
 from ..components.song_table import SongTable
@@ -33,20 +34,29 @@ class AlbumsGrid(Grid):
     ]
 
     albums: reactive[list[Album]] = reactive([])
-    current_index: int
+    current_index: int = 0
+    _stale = True # albums changed since the grid was built: built when next shown, since every widget slows the screen even behind a hidden tab
 
     def compose(self) -> ComposeResult:
         for album in self.albums:
             yield AlbumsWidget(album.id, album.name, album.artist, album.year)
     def on_mount(self):
         self.albums = self.app.db.get_all_albums()
-        self.current_index = 0
+    async def on_show(self):
+        if self._stale:
+            await self.build()
     def on_focus(self):
-        self.children[self.current_index].focus()
+        if self.children: # none until built, or with no albums
+            self.children[self.current_index].focus()
     async def watch_albums(self):
+        self._stale = True
+        if self.is_on_screen:
+            await self.build()
+    async def build(self):
+        self._stale = False
         self.current_index = 0
         await self.recompose()
-        self.screen.settle() # thousands of new widgets
+        self.screen.settle() # hundreds of new widgets
     def action_navigate(self, dx: int, dy: int):
         self.current_index += dx + dy * self.GRID_SIZE
         if dy:
@@ -80,15 +90,11 @@ class AlbumsWidget(Widget):
         self.album_name = album_name
         self.album_artist = album_artist
         self.album_year = str(album_year) if album_year else ""
-    def compose(self) -> ComposeResult:
-        yield Static(id="album_art")
-        yield Static(self.album_name, id="album_name")
-        yield Static(self.album_artist, id="album_artist")
-        yield Static(self.album_year, id="album_year")
-    def on_mount(self):
-        bg_color = hash_string_to_color(self.album_name)
-        self.query_one("#album_art", Static).content = bg_color
-        self.query_one("#album_art", Static).styles.background = bg_color
+        self.art_color = hash_string_to_color(album_name)
+    def render(self) -> Content:
+        """One widget per album, drawn here: a library has hundreds of albums, and widgets are what slow a screen."""
+        art = Content.styled(self.art_color.ljust(self.size.width), f"on {self.art_color}") # a block of the album's colour
+        return Content("\n").join([art, Content(self.album_name), Content(self.album_artist), Content(self.album_year)])
     def on_click(self):
         self.action_select()
     def action_select(self):

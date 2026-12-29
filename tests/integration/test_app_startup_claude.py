@@ -312,12 +312,16 @@ async def test_the_loaded_library_is_frozen_out_of_the_collectors_walk_and_again
     async with app.run_test(size=(160, 50)) as pilot:
         await wait_for_screen(app, pilot, MainScreen)
         await pilot.pause(0.5)  # SETTLE_DELAY after the last build
-        assert frozen == [(1, 1)]  # once, with the songs and albums built
+        assert frozen == [(1, 0)]  # once, with the songs built; the albums grid waits for its tab
 
         app.db.add_song(dataclasses.replace(sample_song, title="Second", album="Another", filepath="/second.mp3"))
         await app.mo.orchestrate(DatabaseUpdate("all"))  # what an import posts
         await pilot.pause(0.5)
-        assert frozen == [(1, 1), (2, 2)]  # once more, after the albums grid's rebuild
+        assert frozen == [(1, 0), (2, 0)]
+
+        app.screen.query_one(TabbedContent).active = "albums"
+        await pilot.pause(0.5)
+        assert frozen == [(1, 0), (2, 0), (2, 2)]  # and after the albums grid is built
 
 
 def add_songs(app, sample_song, titles):

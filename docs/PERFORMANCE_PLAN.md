@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–2 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–3 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -122,6 +122,7 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
 - Re-check finding 7 after this phase.
 - Tests: the albums tests in `tests/integration/` (opening an album, keyboard navigation), plus "the grid isn't built until the tab is shown".
 - Expect: about 250 widgets on the main screen whatever the library size, and the stall and search gains measured with `--patch no-album-grid`.
+- Done 2026-12-30. `AlbumsGrid` keeps the albums it's given but builds its widgets when it is shown (`on_show`), or at once if a refresh comes while it's on screen. A refresh while hidden only marks it stale, and each build asks `MainScreen.settle()` to freeze the new widgets. `AlbumsWidget` draws its colour block, name, artist and year in `render()`, one widget per album instead of five. Screenshots before and after match, except that an album named like "[Live] Glass" now keeps its brackets: `Static` used to read them as markup. Focusing a grid with no albums no longer crashes (it did with an empty library, and would before the first build). The paging idea (first N albums, more on scroll) is left out: one widget per album already brings the grid down from about 2,100 widgets at 417 albums to 417, and only once it's been opened.
 
 ### Phase 4: cheaper search and refresh (medium)
 
@@ -164,3 +165,15 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 | Search / clear | 839 / 1,261 → 1,020 / 1,366 ms | 1,781 / 2,711 → 1,590 / 3,084 ms | 1,204 / 2,617 → 1,526 / 2,449 ms |
 
   The worst scrolling stalls didn't improve. A sampler that recorded the main thread's stack during each stall over 40 ms found the event loop waiting in the Windows poll (Textual's timers sleep in a thread pool on Windows), rendering, or recomputing the compositor's full map, as well as collector pauses.
+- Phase 3, alternating with Phase 2, 3 runs each, with lighter background load than the Phase 2 runs:
+
+| Phase 2 → Phase 3 | 2,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Widgets on the main screen | 1,908 → 238 | 2,323 → 238 | 4,408 → 238 |
+| Worst scrolling stall | 157 → 39 ms | 175 → 30 ms | 308 → 25 ms |
+| Worst garbage-collector pause | 29 → 20 ms | 24 → 0 ms | 96 → 0 ms |
+| Down key held, worst stall | 50 → 45 ms | 36 → 29 ms | 108 → 35 ms |
+| Search / clear | 528 / 869 → 390 / 541 ms | 773 / 1,368 → 497 / 906 ms | 1,302 / 2,226 → 916 / 1,755 ms |
+| Full `"songs"` refresh | 217 → 69 ms | 254 → 69 ms | 430 → 110 ms |
+
+  "0 ms" means no pause over 20 ms. Finding 7, the startup `NoMatches` on `#album_songs`, didn't appear in about 80 benchmark runs on the merged code, before or after this phase.
