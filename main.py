@@ -56,6 +56,7 @@ class TUIMusic(App[None]):
         # components
         "./app/ui/styles/components/theme.tcss",
         "./app/ui/styles/components/file.tcss",
+        "./app/ui/styles/components/options.tcss",
     ]
     SCREENS = {
         "main": MainScreen,

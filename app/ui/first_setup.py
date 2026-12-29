@@ -25,6 +25,7 @@ from ..core.textual.messages import AppRestart
 from ..core.textual.validators import PathValidator
 
 from .components.file import FileBrowser
+from .components.options import OnlineOptions, PlaybackOptions
 from .components.theme import ThemePicker
 
 TIP_DELAY = 1.5
@@ -45,10 +46,7 @@ class StatsCard(Vertical):
         self.query_one("#stats-artists", Static).update(f"Artists: {artists}")
 
 class TipCard(Vertical):
-    BINDINGS = [
-        Binding("escape", "dismiss")
-    ]
-
+    """Shown and hidden by its Page; the keys are FirstSetupScreen's, since nothing in here takes focus."""
     tip_text: str
 
     def __init__(self, tip_text: str, display: bool, **kwargs):
@@ -57,8 +55,6 @@ class TipCard(Vertical):
         self.display = display
     def compose(self) -> ComposeResult:
         yield Static(self.tip_text)
-    def action_dismiss(self):
-        self.display = False
 
 class SpinnerWithText(Widget):
     """Spins only between start() and stop(), so an idle page runs no timer."""
@@ -87,11 +83,7 @@ class SpinnerWithText(Widget):
 class Page(Vertical):
     can_focus = True
 
-    BINDINGS = [
-        Binding("slash", "toggle_tip", "Toggle tip visibility", key_display="?"),
-    ]
-
-    _tip_displayed: bool = False
+    _tip_displayed: bool = False # shown once, or hidden by the user: no more automatic display
     _tip_timer: Timer | None = None
     def __init__(self, text_tip: str, display_tip: bool, **kwargs):
         super().__init__(**kwargs)
@@ -107,22 +99,26 @@ class Page(Vertical):
         if not self._tip_displayed:
             self._tip_timer = self.set_timer(TIP_DELAY, self._display_tip)
     def on_hide(self) -> None:
+        self._stop_tip_timer()
+    def _stop_tip_timer(self) -> None:
         if self._tip_timer is not None:
             self._tip_timer.stop()
             self._tip_timer = None
     def action_toggle_tip(self):
-        if self._tip_displayed:
+        if self.query_one(TipCard).display:
             self._hide_tip()
         else:
             self._display_tip()
     def _display_tip(self):
+        self._stop_tip_timer()
         self.query_one(Vertical).add_class("tip-border")
         self.query_one(TipCard).display = True
-        self._tip_displayed = True # mark tip has been automatically displayed, no more auto display
-        self._tip_timer = None
+        self._tip_displayed = True
     def _hide_tip(self):
+        self._stop_tip_timer() # hidden before its delayed first display: it stays hidden
         self.query_one(Vertical).remove_class("tip-border")
         self.query_one(TipCard).display = False
+        self._tip_displayed = True
 
 class FirstSetupScreen(Screen):
     PAGE_IDS = [
@@ -131,6 +127,9 @@ class FirstSetupScreen(Screen):
     ]
     BINDINGS = [
         Binding("m", "mute_bgm", "Mute/unmute BGM"),
+        # on the screen, not the page or the tip, so they work wherever focus is (the Previous/Next buttons too)
+        Binding("slash", "toggle_tip", "Show/hide tip", key_display="/"),
+        Binding("escape", "hide_tip", "Hide tip", show=False),
     ]
 
     cur_page: int = 0
@@ -144,37 +143,37 @@ class FirstSetupScreen(Screen):
             yield Label("Setup - ? of ?", id="setup-progress")
         with ContentSwitcher(initial=self.PAGE_IDS[0], id="page-switcher"):
             yield FirstStartPage(
-                text_tip="You can select an aircraft for your mission from the list. Check performance parameters and available loadouts, and choose the [yellow]aircraft best suited for the mission ahead.[/yellow]",
+                text_tip="Press [yellow]/[/yellow] to show or hide these tips, and [yellow]m[/yellow] to mute the music.",
                 display_tip=False,
                 id="first-start",
             )
             yield AppearancePage(
-                text_tip="Each aircraft accumulates dirt every time it sorties. Dirt can be removed with [yellow]Clean Aircraft[/yellow].",
+                text_tip="The theme changes straight away. You can change it later in [yellow]Settings[/yellow].",
                 display_tip=False,
                 id="appearance",
             )
             yield LibrarySelectionPage(
-                text_tip="Select special weaponry from the list to mount on your aircraft. Check performance parameters and ordnance capacity, and choose the [yellow]weapon system best suited for the mission ahead[/yellow].",
+                text_tip="Pick the folder that holds your music. Subfolders are included. TUIMusic reads [yellow].mp3, .flac, .aac and .wav[/yellow] files and never changes them.",
                 display_tip=False,
                 id="library-selection",
             )
             yield PlaybackSettingsPage(
-                text_tip="You can load up to [yellow]two types of special weaponry[/yellow] and switch between them during the mission. When loading two types of special weaponry, the payload capacity for each is reduced.",
+                text_tip="These are only defaults. You can change every one later in [yellow]Settings[/yellow].",
                 display_tip=False,
                 id="playback-settings"
             )
             yield OnlinePage(
-                text_tip="You can freely select the aircraft for the wingmen who will fly with you on a sortie.",
+                text_tip="Each service stays off until you turn it on, and needs an Internet connection.",
                 display_tip=False,
                 id="online"
             )
             yield LibraryScanningPage(
-                text_tip="Select aircraft for your wingmen.\nSpecial weaponry is fixed for each aircraft.",
+                text_tip="Importing reads the tags of each file. Your files are not moved or changed.",
                 display_tip=False,
                 id="library-scanning"
             )
             yield SetupFinishedPage(
-                text_tip="You can mount parts that boost aircraft and weaponry performance. Upgrade parts only affect the [yellow]player's aircraft.[/yellow]",
+                text_tip="Press [yellow]ctrl+p[/yellow] to open the command palette.",
                 display_tip=False,
                 id="setup-finished"
             )
@@ -205,6 +204,12 @@ class FirstSetupScreen(Screen):
             self._update()
     def action_mute_bgm(self):
         self._sap.toggle_bgm_mute()
+    def _page(self) -> Page:
+        return self.query_one(f"#{self.PAGE_IDS[self.cur_page]}", Page)
+    def action_toggle_tip(self) -> None:
+        self._page().action_toggle_tip()
+    def action_hide_tip(self) -> None:
+        self._page()._hide_tip()
     def can_leave(self, forward: bool) -> bool:
         page_id = self.PAGE_IDS[self.cur_page]
         if page_id == "library-selection":
@@ -289,18 +294,14 @@ class PlaybackSettingsPage(Page):
     def compose_content(self) -> ComposeResult:
         yield Static("Playback")
         yield Static("Defaults are pre-selected. Most users can just press Next.")
+        yield PlaybackOptions()
 
 class OnlinePage(Page):
     def compose_content(self) -> ComposeResult:
         yield Static("Online")
-        yield Static("These online integrations add more features to TUIMusic by fetching lyrics, download missing album art and additional information over the Internet to the associated services.")
+        yield Static("These add features to TUIMusic through services on the Internet.")
         yield Static("What online integrations do you want to enable?")
-        yield Static("LRCLIB")
-        yield Static("Download missing lyrics")
-        yield Static("Discord Rich Presence")
-        yield Static("Enable status widgets on your Discord profile whenever you listen to music")
-        yield Static("last.fm")
-        yield Static("Fetches additional artist information")
+        yield OnlineOptions()
 
 class LibraryScanningPage(Page):
     _total_files: int = 0
