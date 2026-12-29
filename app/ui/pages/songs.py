@@ -179,6 +179,8 @@ class LyricsView(VerticalScroll):
         else:
             yield Label(self.empty_message)
     def update_time(self, current_time: float):
+        if not self.lyrics or not self.is_on_screen: # a highlight restyles labels and lays out the screen again
+            return
         active_index = -1
         for line in self.lyrics:
             if current_time < line.time:
@@ -197,19 +199,19 @@ class LyricsView(VerticalScroll):
         if new_index == -1:
             return
         lines = self.query(Label)
-        # handling rewind
-        if old_index > new_index:
-            for i in range(new_index, old_index + 1):
-                lines[i].remove_class("past", "present")
-                lines[i].add_class("future")
-        if new_index > 0:
-            lines[new_index - 1].remove_class("future", "present")
-            lines[new_index - 1].add_class("past")
+        for i in range(new_index + 1, old_index + 1): # rewound past them
+            lines[i].remove_class("past", "present")
+            lines[i].add_class("future")
+        for i in range(max(old_index, 0), new_index): # every line passed, including any a seek or hidden ticks skipped
+            lines[i].remove_class("future", "present")
+            lines[i].add_class("past")
         lines[new_index].remove_class("past", "future")
         lines[new_index].add_class("present")
 
 class PlaybackInfo(Vertical):
     _song: Song
+    _shown_time: str | None = None # what the time label and the bar show, so a tick that changes neither redraws nothing
+    _shown_step: float | None = None
 
     def compose(self) -> ComposeResult:
         # row 1: song progress bar (replacing border from last PlaybackInfo)
@@ -240,10 +242,20 @@ class PlaybackInfo(Vertical):
                     yield Label(" | ")
                     yield Label("Shuffle: off", id="shuffle")
     def update_progress(self, progress: float) -> None:
-        self.query_one("#song_progress", ProgressBar).update(progress=progress)
-        self.query_one("#song_playtime", Label).update(format_time(progress))
+        """Every playback tick: redraw only what moved, since each update sends a frame to the terminal."""
+        playtime = format_time(progress)
+        if playtime != self._shown_time:
+            self._shown_time = playtime
+            self.query_one("#song_playtime", Label).update(playtime)
+        bar = self.query_one("#song_progress", ProgressBar)
+        half_cells = bar.query_one("#bar").size.width * 2 # the bar draws half cells
+        step = int(progress / bar.total * half_cells) if bar.total and half_cells else progress
+        if step != self._shown_step:
+            self._shown_step = step
+            bar.update(progress=progress)
     def update_info(self, song: Song) -> None:
         self._song = song
+        self._shown_time = self._shown_step = None
         self.query_one("#song_name", Label).update(song.title)
         self.query_one("#song_playtime", Label).update(format_time(h=(song.duration >= 3600.0)))
         self.query_one("#song_length", Label).update(format_time(song.duration))

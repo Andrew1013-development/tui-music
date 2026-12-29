@@ -5,6 +5,7 @@ import requests
 from textual.widgets import Label
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
+from app.core.helpers import format_time
 from app.core.models import Song
 from app.core.online.lrc import LRCLyric
 from app.core.online.presence import CLIENT_ID, RichPresence
@@ -416,6 +417,50 @@ class TestLyricsView:
             assert labels[0].has_class("present")
             assert labels[1].has_class("future")
             assert not labels[1].has_class("present")
+    async def test_a_jump_forward_marks_every_line_it_passes_as_past(self):
+        # a fast forward, or the first tick after the lyrics were hidden, skips lines
+        from textual.app import App, ComposeResult
+        from app.core.online.lrc import LRCLyric
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield LyricsView()
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            await view.update_lyrics([LRCLyric(time=t, lyric=f"Line {i}", index=i) for i, t in enumerate((1.0, 5.0, 10.0, 15.0))])
+            await pilot.pause()
+            view.update_time(12.0)
+            await pilot.pause()
+
+            labels = list(view.query(Label))
+            assert [label.has_class("past") for label in labels] == [True, True, False, False]
+            assert labels[2].has_class("present")
+    async def test_ticks_leave_hidden_lyrics_alone(self):
+        # each highlight restyles labels and relays the screen, so it waits until the lyrics are shown
+        from textual.app import App, ComposeResult
+        from textual.widgets import ContentSwitcher, Static
+        from app.core.online.lrc import LRCLyric
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                with ContentSwitcher(initial="songs"):
+                    yield Static("songs", id="songs")
+                    yield LyricsView(id="lyrics")
+
+        app = _App()
+        async with app.run_test() as pilot:
+            view = app.query_one(LyricsView)
+            await view.update_lyrics([LRCLyric(time=1.0, lyric="Line one", index=0), LRCLyric(time=5.0, lyric="Line two", index=1)])
+            await pilot.pause()
+            view.update_time(6.0)
+            assert view.current_index == -1
+
+            app.query_one(ContentSwitcher).current = "lyrics"
+            await pilot.pause()
+            view.update_time(6.0)
+            assert view.current_index == 1
 
 
 class TestPlaybackInfo:
@@ -461,3 +506,47 @@ class TestPlaybackInfo:
             assert info.query_one("#volume_display").content == "42%"
             assert info.query_one("#loop").content == "Loop: on"
             assert info.query_one("#shuffle").content == "Shuffle: off"
+    async def test_a_tick_within_the_same_second_leaves_the_time_label_alone(self, make_harness_app, fake_db):
+        # every label update sends a frame to the terminal, and the playback timer ticks several times a second
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info.update_info(make_song(1, duration=200.0))
+            info.update_progress(10.0)
+            label = info.query_one("#song_playtime", Label)
+            with patch.object(label, "update", wraps=label.update) as update:
+                info.update_progress(10.4)
+                info.update_progress(10.9)
+                assert update.call_count == 0
+                info.update_progress(11.0)
+                assert update.call_count == 1
+            assert str(label.content) == format_time(11.0)
+    async def test_the_bar_is_redrawn_only_when_it_moves_by_half_a_cell(self, make_harness_app, fake_db):
+        from textual.widgets import ProgressBar
+
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            bar = info.query_one("#song_progress", ProgressBar)
+            half_cells = bar.query_one("#bar").size.width * 2  # the bar draws half cells
+            info.update_info(make_song(1, duration=float(half_cells)))  # one second per half cell
+            info.update_progress(10.0)
+            with patch.object(bar, "update", wraps=bar.update) as update:
+                info.update_progress(10.5)
+                assert not update.called
+                info.update_progress(11.0)
+                assert update.called
+            assert bar.progress == 11.0
+    async def test_a_new_song_shows_its_own_position_even_in_the_same_second(self, make_harness_app, fake_db):
+        # a restored session starts the next song where the last one left off
+        from textual.widgets import ProgressBar
+
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            info.update_info(make_song(1, duration=200.0))
+            info.update_progress(37.2)
+            info.update_info(make_song(2, duration=200.0))
+            info.update_progress(37.0)
+            assert str(info.query_one("#song_playtime", Label).content) == format_time(37.0)
+            assert info.query_one("#song_progress", ProgressBar).progress == 37.0

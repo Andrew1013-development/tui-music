@@ -24,7 +24,7 @@ from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker
 
 logger = logging.getLogger(__name__)
 
-UPDATE_INTERVAL = 1 / 60
+UPDATE_INTERVAL = 1 / 10 # the playback bar and synced lyrics; PlaybackInfo redraws only what moved
 TRACK_INTERVAL = 1 / 4
 
 class MainScreen(Screen):

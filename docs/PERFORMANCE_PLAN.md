@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phase 0 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0 and 1 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -104,6 +104,7 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
 - `LyricsView.update_time` runs only while the lyrics view is showing and synced lyrics are loaded.
 - Tests: the time label and bar still advance (existing playback tests), and a test that a tick within the same second doesn't call `Label.update`.
 - Expect: idle playing from 60 frames/s to 1–4.
+- Done 2026-12-30. `update_ui` runs at 10 Hz rather than 4 Hz, so synced lyrics light up within 100 ms. The bar is redrawn when it moves half a cell, since Textual's bar draws half cells. `LyricsView` skips ticks while it isn't on screen (`is_on_screen`). A jump forward now marks every line it passes as past. Before, only the line just before the new one was marked, so a fast forward, or the first tick after the lyrics were shown again, left skipped lines looking unplayed.
 
 ### Phase 2: rein in the garbage collector (small)
 
@@ -148,3 +149,6 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 |---|---|---|---|---|---|
 | Baseline | `af3c8c8` | — | 106 ms / 433 ms / 818 ms | 225 ms / 1,493 ms / 3,584 ms | — / 60 / 54 |
 | Baseline after merging `main` | `358e1cc` | 74 ms / 224 ms / 300 ms | 119 ms / 485 ms / 680 ms | 155 ms / 740 ms / 1,290 ms | 60 / 55 / 55 |
+| 1: playback bar | Phase 1 commit | 78 ms / 340 ms / 330 ms | 134 ms / 396 ms / 639 ms | 153 ms / 967 ms / 1,234 ms | 3.3 / 4.0 / 4.7 |
+
+- Phase 1: playing with no input now sends 1.0–1.6 KiB/s instead of about 33. The stalls didn't change: they are garbage-collector pauses (Phase 2). The search columns moved because a generation-2 collection now lands inside the search keystroke in every run. With the collector frozen (`--patch gc-freeze`), 5 runs of each alternating at 2,000 songs: search 302 → 294 ms, clear 444 → 388 ms. So Phase 1 doesn't slow searching.
