@@ -1,8 +1,4 @@
-from time import sleep
-
-from textual import work
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import LoadingIndicator, Static
 
@@ -13,9 +9,6 @@ class LoadingScreen(Screen):
         yield Static("Starting up...")
         yield LoadingIndicator()
     def on_mount(self):
-        self.run_startup_tasks()
-    @work(exclusive=True, thread=True)
-    def run_startup_tasks(self):
-        sleep(2.5)
+        # TUIMusic.__init__ has already opened the database and config, so hand off at once.
+        # Posted from here, AppStart's pop_screen() runs only once this screen is on the stack.
         self.post_message(AppStart())
-    

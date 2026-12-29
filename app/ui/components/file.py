@@ -1,16 +1,13 @@
 import logging
 import os
 from pathlib import Path
-from collections.abc import Iterable
 from textual import on
-from platform import system
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.message import Message
 from textual.containers import Vertical, HorizontalGroup
 from textual.widgets import ListItem, ListView, Static, Label, Button, Select
-from textual.widgets.option_list import Option
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +51,6 @@ class FileBrowser(Vertical):
     BINDINGS = [
         Binding("backspace", "parent_dir"),
         Binding("escape", "dismiss"),
-        Binding("left", "advance_drive"),
-        Binding("right", "retreat_drive"),
     ]
 
     # class attributes
@@ -97,7 +92,6 @@ class FileBrowser(Vertical):
             yield Button("Select folder", id="select-button")
             yield Button("Cancel", id="cancel-button")
     def on_mount(self) -> None:
-        self.refresh_bindings()
         self._refresh()
     def on_show(self):
         self.query_one(ListView).focus()
@@ -126,19 +120,6 @@ class FileBrowser(Vertical):
     def action_parent_dir(self):
         self.path = self.path.parent
         self._refresh()
-    def action_advance_drive(self):
-        pass
-    def action_retreat_drive(self):
-        pass
-    # dynamic bindings
-    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        match action:
-            case "advance_drive": # Windows-exclusive feature
-                return system() == "Windows"
-            case "retreat_drive": # Windows-exclusive feature
-                return system() == "Windows"
-            case _:
-                return True
     @on(Button.Pressed, "#cancel-button")
     def action_dismiss(self):
         self.display = False
