@@ -2,9 +2,9 @@ name: Formal verification
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "first-setup" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "first-setup" ]
 
 permissions:
   contents: read
