@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Settings' Update runs in the background, like Import, so the app stays responsive.
 
 ### Fixed
+- Discord Rich Presence updates only when playback changes (a new song, pause, resume, seek, loop or end), at most once every 4 s, instead of about 60 times a second. A pause now shows as paused, and the progress bar follows seeks.
 - Playlist durations add up song lengths.
 - A new playlist shows in the sidebar at once, and edits and added songs show in the open playlist.
 - Renaming a playlist to a taken name shows an error and changes nothing.

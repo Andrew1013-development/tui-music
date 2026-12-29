@@ -74,11 +74,13 @@ class SongsView(SongTable):
         self.screen.ui_timer.pause()
         self.app.ap.seek(-self.app.cf.playback_interval)
         self.screen.tracker.seeked(self.app.ap.current_time)
+        self.app.rp.seek(self.app.ap.current_time)
         self.screen.ui_timer.resume()
     def action_fast_forward(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(self.app.cf.playback_interval)
         self.screen.tracker.seeked(self.app.ap.current_time)
+        self.app.rp.seek(self.app.ap.current_time)
         self.screen.ui_timer.resume()
     def action_menu(self):
         self.app.push_screen(
@@ -219,7 +221,6 @@ class PlaybackInfo(Vertical):
     def update_progress(self, progress: float) -> None:
         self.query_one("#song_progress", ProgressBar).update(progress=progress)
         self.query_one("#song_playtime", Label).update(format_time(progress))
-        self.app.rp.update(self._song, progress)
     def update_info(self, song: Song) -> None:
         self._song = song
         self.query_one("#song_name", Label).update(song.title)

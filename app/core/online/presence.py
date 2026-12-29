@@ -1,78 +1,128 @@
 import time
 import logging
+from dataclasses import dataclass
 from threading import Thread
 from queue import Queue, Empty
+from typing import Callable
+
 from pypresence.presence import Presence
 from pypresence.types import ActivityType, StatusDisplayType
 
 from ..models import Song
 
 CLIENT_ID = "1450803210024648826"
+# Discord accepts about 5 activity updates per 20 s. Changes closer together than this are merged, and the latest is sent.
+MIN_INTERVAL = 4.0
 
-__version__ = "v0.0.1"
+__version__ = "v0.0.2"
 logger = logging.getLogger(__name__)
 
-class TimeSpan:
-    def __init__(self, duration: float):
-        self.start = time.time()
-        self.end = self.start + duration
+@dataclass(frozen=True)
+class _Activity:
+    song: Song | None # None clears the activity
+    progress: float = 0.0
+    paused: bool = False
+    sent_at: float = 0.0 # wall clock when the state was queued, so a delayed send still shows the right position
+
+_STOP = object()
 
 class RichPresence:
-    _song: Song
-    _last_progress: float
+    """
+    Shows the current song on the user's Discord profile.
 
-    def __init__(self, client_id: str):
+    Call it on state changes only: a new song, pause, resume, seek and stop. Discord draws the progress bar
+    from the start and end timestamps, so playback needs no further updates. A background thread sends the
+    latest state at most once per MIN_INTERVAL, so a burst of changes (skipping through songs) can't flood Discord.
+    """
+    def __init__(self, client_id: str, presence_factory: Callable[[str], Presence] = Presence, min_interval: float = MIN_INTERVAL):
         self._id = client_id
-        self._queue: Queue[tuple[Song | None, float]] = Queue()
-        self._running = True
-        
+        self._factory = presence_factory
+        self._min_interval = min_interval
+        self._queue: Queue = Queue()
+        self._song: Song | None = None
+        self._paused = False
+
         self._thread = Thread(target=self._worker, daemon=True)
         self._thread.start()
         logger.info("RPC thread started")
+    # state changes, called from the app
+    def update(self, song: Song, progress: float = 0.0):
+        """A song started playing at progress seconds."""
+        self._song, self._paused = song, False
+        self._put(song, progress, paused=False)
+    def pause(self, progress: float = 0.0):
+        if self._song is not None:
+            self._paused = True
+            self._put(self._song, progress, paused=True)
+    def resume(self, progress: float = 0.0):
+        if self._song is not None:
+            self._paused = False
+            self._put(self._song, progress, paused=False)
+    def seek(self, progress: float):
+        """The position jumped (a seek, or a loop back to the start); the progress bar must move with it."""
+        if self._song is not None:
+            self._put(self._song, progress, paused=self._paused)
+    def stop(self):
+        """Playback ended: clear the activity."""
+        self._song = None
+        self._queue.put(_Activity(None))
+    def shutdown(self):
+        self._queue.put(_STOP)
+        self._thread.join(timeout=2.0)
+    def _put(self, song: Song, progress: float, paused: bool):
+        self._queue.put(_Activity(song, progress, paused, time.time()))
+    # background thread
     def _worker(self):
-        self._rpc = Presence(self._id)
+        rpc = self._factory(self._id)
         try:
-            self._rpc.connect()
+            rpc.connect()
             logger.info("RPC connected successfully")
         except Exception as e:
             logger.error(e)
 
-        while self._running:
+        pending: _Activity | None = None
+        next_send = 0.0 # monotonic
+        while True:
+            if pending is not None and time.monotonic() >= next_send:
+                self._send(rpc, pending)
+                pending = None
+                next_send = time.monotonic() + self._min_interval
+            wait = 1.0 if pending is None else max(0.0, next_send - time.monotonic())
             try:
-                song, progress = self._queue.get(timeout=1.0)
-                if song is None:
-                    break
-                current_time = time.time()
-                self._rpc.update(
-                    activity_type=ActivityType.LISTENING,
-                    status_display_type=StatusDisplayType.STATE,
-                    name=song.artist,
-                    details=song.title,
-                    state=song.artist,
-                    start=int(current_time - progress), # enable DRP's Spotify-like progress bar
-                    end=int(current_time - progress + song.duration), # enable DRP's Spotify-like progress bar
-                )
-                self._queue.task_done()
+                item = self._queue.get(timeout=wait)
             except Empty:
                 continue
-            except Exception as e:
-                logger.error(e)
+            if item is _STOP:
+                break
+            pending = item # only the latest state matters
 
         try:
-            self._rpc.close()
+            rpc.close()
             logger.info("RPC terminated gracefully")
         except Exception as e:
             logger.error(e)
-    def update(self, song: Song, progress: float = 0.0):
-        logger.info(f"queueing song {song.title} to RPC")
-        self._queue.put((song, progress))
-        self._song = song
-        self._last_progress = progress
-    def pause(self):
-        logger.info("terminating update queue to RPC")
-    def resume(self):
-        logger.info("resuming update queue to RPC")
-    def shutdown(self):
-        self._running = False
-        self._queue.put((None, -1.0))
-        self._thread.join(timeout=2.0)
+    def _send(self, rpc: Presence, activity: _Activity):
+        try:
+            song = activity.song
+            if song is None:
+                rpc.clear()
+                logger.info("RPC cleared")
+                return
+            timestamps = {}
+            if not activity.paused:
+                # where the song was when the state was queued, moved on by the time spent waiting to send
+                start = activity.sent_at - activity.progress
+                timestamps["start"] = int(start)
+                if song.duration > 0: # unknown length: no end, so Discord shows elapsed time only
+                    timestamps["end"] = int(start + song.duration)
+            rpc.update(
+                activity_type=ActivityType.LISTENING,
+                status_display_type=StatusDisplayType.STATE,
+                name=song.artist,
+                details=song.title,
+                state=f"{song.artist} (paused)" if activity.paused else song.artist,
+                **timestamps, # start and end draw Discord's Spotify-like progress bar
+            )
+            logger.info(f"RPC showing {song.title}{" (paused)" if activity.paused else ""}")
+        except Exception as e:
+            logger.error(e)

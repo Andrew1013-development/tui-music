@@ -158,6 +158,7 @@ Tests that pinned these bugs (strict xfails, `pytest.raises`) now assert the fix
 - **Problem:** Each call queues a Discord update and writes an INFO log line. Discord accepts only a few presence updates per 20 s, so the queue (unbounded) keeps growing and the presence falls behind. The log file is 19 MB already.
 - **Fix:** Call `rp.update` only on play, pause, resume and seek. Remove it from `update_progress`.
 - **If we skip it:** Memory and log grow for as long as music plays.
+- **Status:** ✅ Fixed on 2026-12-29. `update_progress` no longer calls `rp.update`. Presence changes only on play, pause, resume, seek, a loop back to the start and the end of a song, and `RichPresence`'s thread merges changes and sends the latest at most once every 4 s. In the real app, 5 s of playing made 318 calls before; a whole journey (play, pause, resume, two seeks, next, play to the end) made 7 after. A4 is still open.
 
 **A4. Online features ignore their settings** (`songs.py:L75, L141`, `albums.py:L137`, `playlists.py:L83`, `main.py:L67`)
 - **What this is:** Settings has "Rich presence" and "LRC" switches.

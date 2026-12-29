@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import PropertyMock, call, patch
 
 import pytest
 from textual.widgets import Label
@@ -124,6 +124,9 @@ class TestSongsViewRowSelection:
 
                 fake_ap.play.assert_called_once_with("/music/now-playing.mp3")
                 fake_rp.update.assert_called_once_with(song)
+                for second in range(1, 4):  # what ui_timer does 60 times a second
+                    app.screen.query_one(PlaybackInfo).update_progress(float(second))
+                assert fake_rp.method_calls == [call.update(song)]  # Discord draws the bar from timestamps
                 assert app.screen.ui_timer.resume_calls == 1
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
@@ -211,6 +214,13 @@ class TestSongsViewRowSelection:
 
 
 class TestSongsViewSeek:
+    @pytest.mark.parametrize("action", ["action_rewind", "action_fast_forward"])
+    async def test_seeking_moves_the_discord_progress_bar(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf, action):
+        type(fake_ap).current_time = PropertyMock(return_value=42.0)  # where the player is after the seek
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, rp=fake_rp, cf=real_cf, include_playback_info=False)
+        async with app.run_test() as pilot:
+            getattr(app.query_one(SongsView), action)()
+            fake_rp.seek.assert_called_once_with(42.0)
     async def test_rewind_seeks_backward_by_playback_interval(self, make_harness_app, fake_db, fake_ap, real_cf):
         real_cf.playback_interval = 15
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, cf=real_cf, include_playback_info=False)

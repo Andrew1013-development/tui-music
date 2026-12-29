@@ -73,11 +73,11 @@ class MainScreen(Screen):
     def action_toggle_play(self):
         if self.app.ap.playing:
             self.app.ap.pause()
-            self.app.rp.pause()
+            self.app.rp.pause(self.app.ap.current_time)
             self.ui_timer.pause()
         else:
             self.app.ap.resume()
-            self.app.rp.resume()
+            self.app.rp.resume(self.app.ap.current_time)
             self.ui_timer.resume()
     def action_prev(self):
         table = self.query_one(SongsView)
@@ -113,6 +113,11 @@ class MainScreen(Screen):
         ap = self.app.ap
         # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
+            if isinstance(event, Completed): # Discord's progress bar runs on timestamps, so move it when the pass ends
+                if ap.active:
+                    self.app.rp.seek(ap.current_time) # looped back to the start
+                else:
+                    self.app.rp.stop()
             self.count_event(event)
     @work(thread=True) # a library import can hold the database for seconds
     def count_event(self, event: PlayCounted | Completed | Listened):

@@ -2,7 +2,7 @@ import dataclasses
 import importlib
 import logging
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from textual.widgets import OptionList, TabbedContent
@@ -232,3 +232,46 @@ async def test_listening_time_is_saved_on_song_change_and_shown_in_statistics(ma
         main.query_one(TabbedContent).active = "statistics"
         await pilot.pause()
         assert str(main.query_one("#listen_time").content) == "Listening time: 20 seconds"  # B's 10 s are still unsaved
+
+
+async def test_discord_presence_changes_only_on_pause_resume_loop_and_end(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = SimpleNamespace(
+        current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None,
+        pause=lambda: setattr(app.ap, "playing", False), resume=lambda: setattr(app.ap, "playing", True),
+    )
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0))
+
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+
+        async def tick(now, position, active=True):
+            clock.now, app.ap.current_time, app.ap.active = now, position, active
+            main.track_playback()
+            main.update_ui()  # the 60 Hz progress refresh, which must not reach Discord
+            await pilot.pause()
+
+        app.ap.playing = app.ap.active = True
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()  # selecting sends update(song), covered by the songs view tests
+
+        await tick(0, 0)
+        await tick(10, 10)
+        assert app.rp.method_calls == []
+        main.action_toggle_play()
+        main.action_toggle_play()
+        assert app.rp.method_calls == [call.pause(10), call.resume(10)]
+
+        app.rp.reset_mock()
+        await tick(110, 1)  # looped: the position wrapped back near the start
+        assert app.rp.method_calls == [call.seek(1)]
+
+        app.rp.reset_mock()
+        app.ap.playing = False
+        await tick(210, 0, active=False)  # the song ended
+        assert app.rp.method_calls == [call.stop()]
