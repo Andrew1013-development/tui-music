@@ -7,6 +7,7 @@ from textual.widgets import Static, Switch, Input, Button, Select, Label, Rule
 from textual.validation import Integer
 
 from ...core.textual.messages import AppReset
+from ..modals import ResetModal
 from ..components.theme import ThemePicker
 
 logger = logging.getLogger(__name__)
@@ -159,9 +160,11 @@ class SettingsPage(VerticalScroll):
         self.app.library.purge_library()
         self._post_purge_library()
     @on(Button.Pressed, "#reset-button")
-    async def reset(self):
-        self.post_message(AppReset())
-        await self.app.action_quit()
+    def reset(self):
+        self.app.push_screen(ResetModal(), self._reset_confirmed)
+    def _reset_confirmed(self, confirmed: bool | None):
+        if confirmed:
+            self.post_message(AppReset()) # the orchestrator stops playback, resets and opens setup
     def _post_import_library(self, import_cnt: int):
         self.notify(f"Imported {import_cnt} songs.", title="Library")
     def _post_update_library(self, orphan_cnt: int, ghost_cnt: int, update_cnt: int):
