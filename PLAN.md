@@ -1,6 +1,6 @@
 # Plan: controller layer and sqlite3 migrations for the database layer
 
-Status: in progress. Phases 0–3, 5 and 6 are done. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
+Status: done on 2026-12-29. Every phase is complete. On 2026-12-23 the owner moved Phases 5 and 6 ahead of Phase 4, so the order is 5, 6, 4, 7. The phases keep their numbers. The facts and appendix below describe the code as it was on 2026-12-19.
 
 ## Goal
 
@@ -157,6 +157,15 @@ These were verified by runs on 2026-12-19 (see the appendix):
 
 ### Phase 4: `LibraryController`
 
+**Status:** done on 2026-12-29, on branch `library-controller` (PR #3 merged `db-controller` into `first-setup`). Where it differs from the steps below:
+
+- Step 5 is reversed: the controller is safe on any thread, and blocking calls run in thread workers. Phase 5 needs the counters off the app thread, and an import must not freeze the UI. Each `Database` call opens its own connection, and `App.post_message` is thread-safe. Workers hop back with `call_from_thread` only to notify.
+- The controller returns results instead of taking callbacks: `import_library` returns the count, and `update_library` returns the songs added, removed and updated. `Database.purge_library` keeps its callback; the controller passes a no-op.
+- Settings' Update now runs in a thread worker, like Import. Before, it blocked the UI.
+- A `"playlists"` refresh also redraws the open playlist in the details pane, so an edit or an added song shows at once.
+- The orchestrator skips refreshes until `MainScreen` is mounted, because first setup imports through the controller before it exists.
+- The edit modal now confirms a save. Adding a song that is already in the playlist is still logged and ignored by `Database.add_song_to_playlist`, with no message to the user.
+
 1. Add `app/core/controller.py` with `LibraryController(app)`, created in `TUIMusic.__init__` as `self.library`. Each method writes through `Database`, then posts `DatabaseUpdate` to the app:
 
    | Method | Writes through | Refresh |
@@ -188,6 +197,14 @@ These were verified by runs on 2026-12-19 (see the appendix):
 - The verify-tui-music create-playlist journey passes, including the sidebar step that fails today.
 
 ### Phase 7: Verify and record
+
+**Status:** done on 2026-12-29. Results:
+
+- Full suite: 315 passed. Formal check (`tests/formal`): 5 passed.
+- verify-tui-music journeys: playback (play, loop, shuffle, volume, next and a relaunch), create playlist (create, sidebar, back, relaunch) and settings (`remember` toggle survives a relaunch) all pass.
+- Play counting in the real app: a 20 s seed song of unknown length finished with plays 0 and completions 1. A 35 s silent WAV added through Settings > Update showed plays 1 after 33 s, in `db.json` and in the visible row.
+- `tests/formal/test_library_sync.py` now drives `LibraryController`, the app's write path, instead of `Database` writes. A scratch break of `LibraryController.update_library` was caught, then reverted.
+- `docs/ROADMAP.md` had already dropped the SQLAlchemy and Alembic items in the 2026-12-29 audit, so this phase only marked the data layer item done.
 
 1. Run the full suite, the formal check (`tests/formal`, 5 passed) and the verify-tui-music journeys for playback, create playlist and settings.
 2. Bring the sync point in `.claude/skills/verify-library-sync/SKILL.md` up to date: add the migration runner and the controller to its coverage table, and record new file hashes.

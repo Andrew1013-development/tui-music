@@ -17,8 +17,7 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
-from app.core.textual.messages import DatabaseUpdate
-from app.core.tracker import Completed, PlayCounted, PlayTracker
+from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +73,11 @@ class MainScreen(Screen):
     def action_toggle_play(self):
         if self.app.ap.playing:
             self.app.ap.pause()
-            self.app.rp.pause()
+            self.app.rp.pause(self.app.ap.current_time)
             self.ui_timer.pause()
         else:
             self.app.ap.resume()
-            self.app.rp.resume()
+            self.app.rp.resume(self.app.ap.current_time)
             self.ui_timer.resume()
     def action_prev(self):
         table = self.query_one(SongsView)
@@ -114,18 +113,24 @@ class MainScreen(Screen):
         ap = self.app.ap
         # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
+            if isinstance(event, Completed): # Discord's progress bar runs on timestamps, so move it when the pass ends
+                if ap.active:
+                    self.app.rp.seek(ap.current_time) # looped back to the start
+                else:
+                    self.app.rp.stop()
             self.count_event(event)
     @work(thread=True) # a library import can hold the database for seconds
-    def count_event(self, event: PlayCounted | Completed):
+    def count_event(self, event: PlayCounted | Completed | Listened):
         try:
-            if isinstance(event, PlayCounted):
-                self.app.db.increment_plays(event.song_id)
-            else:
-                self.app.db.increment_completions(event.song_id)
+            match event:
+                case PlayCounted():
+                    self.app.library.record_play(event.song_id)
+                case Completed():
+                    self.app.library.record_completion(event.song_id)
+                case Listened():
+                    self.app.library.record_listening(event.song_id, event.seconds)
         except (ValueError, sqlite3.Error) as e: # the song was removed while playing, or the database is busy
             logger.warning(f"could not count {event}: {e}")
-            return
-        self.app.post_message(DatabaseUpdate("songs", song_id=event.song_id))
     def update_ui(self):
         if self.app.ap.playing:
             self.query_one(PlaybackInfo).update_progress(self.app.ap.current_time)

@@ -1,5 +1,4 @@
 import logging
-from functools import partial
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -7,7 +6,7 @@ from textual.containers import VerticalScroll, VerticalGroup, HorizontalGroup
 from textual.widgets import Static, Switch, Input, Button, Select, Label, Rule
 from textual.validation import Integer
 
-from ...core.textual.messages import DatabaseUpdate, AppReset
+from ...core.textual.messages import AppReset
 from ..components.theme import ThemePicker
 
 logger = logging.getLogger(__name__)
@@ -116,6 +115,7 @@ class SettingsPage(VerticalScroll):
                 self.app.cf.resume = event.value
             case "rich_presence":
                 self.app.cf.rich_presence = event.value
+                self.app.rp.set_enabled(event.value, self.app.ap.current_time) # shows the current song at once, or clears it
             case "lrc":
                 self.app.cf.lrc = event.value
             case "last_fm":
@@ -139,38 +139,33 @@ class SettingsPage(VerticalScroll):
         path = self.query_one("#library_path", Input).value
         self.notify(f"Importing library from {path}...", title="Library")
         self.app.cf.library_path = path
-        self.run_worker(
-            partial(
-                self.app.db.import_library,
-                path,
-                finish_callback=lambda import_cnt: self.app.call_from_thread(self._post_import_library, import_cnt),
-            ),
-            thread=True,
-            exclusive=True,
-        )
+        self._import_library(path)
+    @work(thread=True, exclusive=True, group="library") # blocking: walks the folder and reads every new file's tags
+    def _import_library(self, path: str):
+        import_cnt = self.app.library.import_library(path)
+        self.app.call_from_thread(self._post_import_library, import_cnt)
     @on(Button.Pressed, "#update_button")
     def update_library(self):
         self.notify("Updating library...", title="Library")
-        self.app.db.update_library(
-            self.app.cf.library_path,
-            self._post_update_library
-        )
+        self._update_library(self.app.cf.library_path)
+    @work(thread=True, exclusive=True, group="library")
+    def _update_library(self, path: str):
+        counts = self.app.library.update_library(path)
+        self.app.call_from_thread(self._post_update_library, *counts)
     @on(Button.Pressed, "#purge_button")
     def purge_library(self):
         self.notify("Purging library...", title="Library")
         self.screen.tracker.stop() # song ids restart after a purge, so a later count could hit another song
-        self.app.db.purge_library(self._post_purge_library)
+        self.app.library.purge_library()
+        self._post_purge_library()
     @on(Button.Pressed, "#reset-button")
     async def reset(self):
         self.post_message(AppReset())
         await self.app.action_quit()
     def _post_import_library(self, import_cnt: int):
         self.notify(f"Imported {import_cnt} songs.", title="Library")
-        self.post_message(DatabaseUpdate("all"))
     def _post_update_library(self, orphan_cnt: int, ghost_cnt: int, update_cnt: int):
         self.notify(f"Added {orphan_cnt} songs, removed {ghost_cnt} songs and updated {update_cnt} songs.", title="Library")
-        self.post_message(DatabaseUpdate("all"))
     def _post_purge_library(self):
         self.notify("Purging complete.", title="Library")
-        self.post_message(DatabaseUpdate("all"))
     

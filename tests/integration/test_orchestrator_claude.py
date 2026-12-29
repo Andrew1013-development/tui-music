@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, AsyncMock, create_autospec
 import pytest
 
 from app.core.config import Configuration
+from app.core.controller import LibraryController
 from app.core.database import Database
 from app.core.orchestrator import MessageOrchestrator
 from app.core.textual.messages import (
@@ -54,6 +55,7 @@ def make_app():
         app.cf.first_start = first_start
 
         app.db = create_autospec(Database, instance=True, spec_set=True)
+        app.library = create_autospec(LibraryController, instance=True, spec_set=True)
 
         app.action_quit = AsyncMock(name="action_quit")
 
@@ -100,14 +102,33 @@ class TestDatabaseUpdateDispatch:
         assert app.db.get_all_albums.called
         assert not app.db.get_all_songs.called
         assert not app.db.get_all_playlists.called
-    async def test_playlists_target_refreshes_only_playlists_sidebar(self, orchestrator):
+    async def test_playlists_target_refreshes_the_sidebar_and_the_open_playlist(self, orchestrator):
         app, mo = orchestrator
+        app.get_screen("main").query_one("#playlists_details").playlist.id = 3
+        app.widgets["#playlists_details"].reset_mock()
         await mo.orchestrate(DatabaseUpdate("playlists"))
 
-        assert list(app.widgets.keys()) == ["#playlists_sidebar"]
+        assert list(app.widgets.keys()) == ["#playlists_details", "#playlists_sidebar"]
         assert app.db.get_all_playlists.called
+        app.db.get_playlist.assert_called_once_with(3)
+        app.widgets["#playlists_details"].update_playlist.assert_called_once_with(app.db.get_playlist.return_value)
         assert not app.db.get_all_songs.called
         assert not app.db.get_all_albums.called
+    async def test_playlists_target_leaves_details_alone_when_none_is_open(self, orchestrator):
+        app, mo = orchestrator
+        app.get_screen("main").query_one("#playlists_details").playlist = None
+        await mo.orchestrate(DatabaseUpdate("playlists"))
+
+        assert not app.db.get_playlist.called
+        assert not app.widgets["#playlists_details"].update_playlist.called
+    async def test_nothing_refreshes_before_main_screen_mounts(self, orchestrator):
+        # first setup imports before MainScreen exists; it reads the library when it mounts
+        app, mo = orchestrator
+        app.get_screen("main").is_mounted = False
+        await mo.orchestrate(DatabaseUpdate("all"))
+
+        assert app.widgets == {}
+        assert not app.db.get_all_songs.called
     async def test_all_target_refreshes_every_widget(self, orchestrator):
         app, mo = orchestrator
         await mo.orchestrate(DatabaseUpdate("all"))
@@ -198,16 +219,10 @@ class TestAppRestartDispatch:
 
 
 class TestAppResetDispatch:
-    async def test_reset_config_is_called(self, orchestrator):
+    async def test_reset_goes_through_the_controller(self, orchestrator):
         app, mo = orchestrator
         await mo.orchestrate(AppReset())
-        assert app.cf.reset_config.call_count == 1
-    async def test_purge_library_called_with_callback(self, orchestrator):
-        # app.db is create_autospec(spec_set=True), so a call missing
-        # finish_callback raises TypeError here, as it did before the fix.
-        app, mo = orchestrator
-        await mo.orchestrate(AppReset())
-        app.db.purge_library.assert_called_once()
+        app.library.reset.assert_called_once_with()
 
 
 class TestMessageDispatchIsolation:

@@ -49,11 +49,12 @@ def test_unstamped_file_is_backed_up_and_keeps_its_data(tmp_path):
     path = tmp_path / "database.db"
     make_unstamped(path)
     before = sql(path, "SELECT * FROM songs")
+    old_columns = ", ".join(row[1] for row in sql(path, "PRAGMA table_info(songs)"))
 
     db = Database(str(path))
 
     assert sql(path, "PRAGMA user_version") == [(LATEST,)]
-    assert sql(path, "SELECT * FROM songs") == before
+    assert sql(path, f"SELECT {old_columns} FROM songs") == before  # later migrations only add columns
     assert [s.id for s in db.get_songs_from_playlist(2)] == [5]
     backup = tmp_path / "database.db.bak-v0"
     assert sql(backup, "PRAGMA user_version") == [(0,)]
@@ -190,3 +191,18 @@ def test_failing_data_step_rolls_back_the_table_rebuild(tmp_path, fake_tags, mon
         Database(str(path))
     assert sql(path, "PRAGMA user_version") == [(1,)]
     assert (sql(path, "SELECT * FROM albums"), sql(path, "SELECT * FROM songs"), sql(path, "SELECT sql FROM sqlite_master")) == before
+
+
+def test_listening_time_starts_at_zero_and_keeps_the_counts(tmp_path):
+    path = tmp_path / "database.db"
+    make_unstamped(path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA user_version = 2")  # as if migrations 1 and 2 had run
+        conn.commit()
+
+    db = Database(str(path))
+
+    assert sql(path, "PRAGMA user_version") == [(LATEST,)]
+    assert sql(path, "SELECT id, plays, listened FROM songs") == [(5, 3, 0.0)]
+    assert (tmp_path / "database.db.bak-v2").exists()
+    assert db.add_listened(5, 12.5) == 12.5

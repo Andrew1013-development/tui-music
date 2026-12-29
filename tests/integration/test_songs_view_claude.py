@@ -1,9 +1,11 @@
-from unittest.mock import patch
+from unittest.mock import PropertyMock, call, patch
 
 import pytest
+from textual.widgets import Label
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
 from app.core.models import Song
+from app.core.online.lrc import LRCLyric
 from just_playback.playback import MiniaudioError
 
 
@@ -122,6 +124,9 @@ class TestSongsViewRowSelection:
 
                 fake_ap.play.assert_called_once_with("/music/now-playing.mp3")
                 fake_rp.update.assert_called_once_with(song)
+                for second in range(1, 4):  # what ui_timer does 60 times a second
+                    app.screen.query_one(PlaybackInfo).update_progress(float(second))
+                assert fake_rp.method_calls == [call.update(song)]  # Discord draws the bar from timestamps
                 assert app.screen.ui_timer.resume_calls == 1
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
@@ -143,7 +148,7 @@ class TestSongsViewRowSelection:
                 await pilot.pause()
 
                 assert view.get_cell_at(Coordinate(0, 4)) == 7
-                assert not fake_db.increment_plays.called and not fake_db.update_song.called
+                assert not app.library.record_play.called and not fake_db.update_song.called
     async def test_miniaudio_error_is_caught_and_notified_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
@@ -164,7 +169,28 @@ class TestSongsViewRowSelection:
                 # the row-selection flow still completes past the failed play() call
                 assert app.screen.ui_timer.resume_calls == 1
 
-    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
+    async def test_lyrics_off_sends_nothing_to_lrclib_and_says_so(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = False
+        song = make_song(1)
+        fake_db.get_all_songs.return_value = [song]
+        fake_db.get_song.return_value = song
+
+        with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="[00:01.00] Hello") as get_lyrics:
+            app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+            async with app.run_test() as pilot:
+                view = app.query_one(SongsView)
+                view.move_cursor(row=0)
+                await pilot.pause()
+                view.action_select_cursor()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                get_lyrics.assert_not_called()
+                lyrics_view = app.query_one(LyricsView)
+                assert lyrics_view.lyrics == []
+                assert [str(label.content) for label in lyrics_view.query(Label)] == [LyricsView.OFF]
+    async def test_row_selection_with_plain_lyrics_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
         # LRCLIB's plainLyrics fallback (no [mm:ss.xx] markers at all) never
         # matches parse_lyrics's regex, so LyricsView legitimately ends up
         # with zero parsed lines -- this is the app's existing scoped-out
@@ -173,6 +199,7 @@ class TestSongsViewRowSelection:
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
 
+        real_cf.lrc = True
         with patch("app.ui.pages.songs.LRC.get_lyrics", return_value="just plain text\nno timestamps here"):
             app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
             async with app.run_test() as pilot:
@@ -186,26 +213,13 @@ class TestSongsViewRowSelection:
 
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
-    async def test_row_selection_with_synced_lyrics_currently_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
-        # Real, confirmed bug in app/core/online/lrc.py (Phase 7's module,
-        # reached here through SongsView's own dispatch): LRC.parse_lyrics
-        # calls parse_time(match.group(0)) instead of match.group(1)/a
-        # timestamp-only slice, so it passes the WHOLE bracketed match
-        # (e.g. "[00:01.00] hello") into parse_time, which does
-        # timestamp[0:2] expecting digits and gets "[0" instead ->
-        # ValueError, raised on the *first* timestamped line and never
-        # caught inside parse_lyrics itself. SongsView.update_lyrics()'s
-        # broad `except Exception` swallows it, so parsed_lyrics silently
-        # stays []. Net effect: real time-synced lyrics from LRCLIB
-        # currently NEVER display, at all, for any song. Asserted
-        # directly (not xfail) since it's reachable today through this
-        # exact widget flow. The dedicated fix-tracking test for
-        # LRC.parse_lyrics itself belongs in Phase 7.
+    async def test_row_selection_with_synced_lyrics_shows_each_timed_line(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf):
+        real_cf.lrc = True
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
 
-        real_synced_lyrics = "[00:01.00] Hello\n[00:05.00] World"
+        real_synced_lyrics = "[00:01.00] Hello\n[01:05.50] World"
         with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=real_synced_lyrics):
             app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
             async with app.run_test() as pilot:
@@ -218,10 +232,18 @@ class TestSongsViewRowSelection:
                 await pilot.pause()
 
                 lyrics_view = app.query_one(LyricsView)
-                assert lyrics_view.lyrics == []
+                assert lyrics_view.lyrics == [LRCLyric(1.0, "Hello", 0), LRCLyric(65.5, "World", 1)]
+                assert [str(label.content) for label in lyrics_view.query(Label)] == ["Hello", "World"]
 
 
 class TestSongsViewSeek:
+    @pytest.mark.parametrize("action", ["action_rewind", "action_fast_forward"])
+    async def test_seeking_moves_the_discord_progress_bar(self, make_harness_app, fake_db, fake_ap, fake_rp, real_cf, action):
+        type(fake_ap).current_time = PropertyMock(return_value=42.0)  # where the player is after the seek
+        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, rp=fake_rp, cf=real_cf, include_playback_info=False)
+        async with app.run_test() as pilot:
+            getattr(app.query_one(SongsView), action)()
+            fake_rp.seek.assert_called_once_with(42.0)
     async def test_rewind_seeks_backward_by_playback_interval(self, make_harness_app, fake_db, fake_ap, real_cf):
         real_cf.playback_interval = 15
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, ap=fake_ap, cf=real_cf, include_playback_info=False)

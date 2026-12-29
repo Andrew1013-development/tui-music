@@ -321,13 +321,9 @@ class LibraryScanningPage(Page):
     def _import(self, path: str, purge: bool) -> None:
         """Runs on a worker thread: the callbacks only store values, and the timer shows them."""
         if purge: # a second import replaces the first, e.g. the user went back and picked another folder
-            self.app.db.purge_library(lambda: None)
-        self.app.db.import_library(
-            path,
-            self._update_path,
-            self._update_progress,
-            lambda import_cnt: self.app.call_from_thread(self._finish, import_cnt),
-        )
+            self.app.library.purge_library()
+        import_cnt = self.app.library.import_library(path, self._update_path, self._update_progress)
+        self.app.call_from_thread(self._finish, import_cnt)
     def watch_path_changed(self, path_changed: bool) -> None:
         if path_changed:
             self.is_complete = False # the new folder must be imported before Next

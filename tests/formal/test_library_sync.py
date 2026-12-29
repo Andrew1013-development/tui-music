@@ -1,25 +1,28 @@
-"""Library sync property for Database.import_library and Database.update_library.
+"""Library sync property for LibraryController.import_library and update_library.
 
 Property: after update_library(lib), the songs table holds exactly one row per
 supported audio file under lib (a file whose extension, case-insensitive, is in
 Database.SONG_EXTENSIONS), and every song whose file stayed on disk keeps its id,
 its play count and its playlist entries.
 
-Hypothesis drives the real Database against a real temp folder and SQLite file
-through random sequences of: add file, delete file, play song, add song to
-playlist, run a library update. The disk is the source of truth; nothing is mocked.
+Hypothesis drives the real LibraryController and Database (the app's write path)
+against a real temp folder and SQLite file through random sequences of: add file,
+delete file, play song, add song to playlist, run a library update. The disk is the
+source of truth. Only the app is a stand-in: it holds the Database and drops the
+refresh messages, because no screen is shown.
 """
 import os
 import shutil
 import tempfile
+from types import SimpleNamespace
 from os.path import join, splitext
 
 import pytest
 from hypothesis import HealthCheck, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule, run_state_machine_as_test
 
+from app.core.controller import LibraryController
 from app.core.database import Database
-from app.core.models import Playlist
 
 SUPPORTED = {"." + e for e in Database.SONG_EXTENSIONS}
 SETTINGS = settings(
@@ -68,8 +71,9 @@ class LibrarySync(RuleBasedStateMachine):
         self.lib = join(self.tmp, "library")
         os.makedirs(join(self.lib, "sub"))
         self.db = Database(join(self.tmp, "database.db"))
-        self.playlist_id = self.db.add_playlist(Playlist(name="verify", description="", created=0))
-        self.plays = {}         # filepath -> plays we set through update_song
+        self.library = LibraryController(SimpleNamespace(db=self.db, post_message=lambda message: None))
+        self.playlist_id = self.library.create_playlist("verify", "")
+        self.plays = {}         # filepath -> plays counted through record_play
         self.in_playlist = set()  # filepaths we added to the playlist
 
     def teardown(self):
@@ -85,7 +89,7 @@ class LibrarySync(RuleBasedStateMachine):
     def import_initial(self, data):
         for name, sub in data.draw(st.lists(st.tuples(self.NAMES, st.booleans()), max_size=5)):
             write_audio(self._file(name, sub))
-        self.db.import_library(self.lib)
+        self.library.import_library(self.lib)
         self.check_matches_disk("import_library")
 
     @rule(data=st.data(), sub=st.booleans())
@@ -103,21 +107,20 @@ class LibrarySync(RuleBasedStateMachine):
         songs = sorted(self._db_songs().values(), key=lambda s: s.filepath)
         if songs:
             song = data.draw(st.sampled_from(songs))
-            self.db.update_song(song, "plays", song.plays + 1)
-            self.plays[song.filepath] = song.plays + 1
+            self.plays[song.filepath] = self.library.record_play(song.id)
 
     @rule(data=st.data())
     def add_to_playlist(self, data):
         songs = sorted(self._db_songs().values(), key=lambda s: s.filepath)
         if songs:
             song = data.draw(st.sampled_from(songs))
-            self.db.add_song_to_playlist(song.id, self.playlist_id)
+            self.library.add_song_to_playlist(song.id, self.playlist_id)
             self.in_playlist.add(song.filepath)
 
     @rule()
     def update_library(self):
         before = {fp: s.id for fp, s in self._db_songs().items()}
-        self.db.update_library(self.lib, lambda *a: None)
+        self.library.update_library(self.lib)
         self.check_matches_disk("update_library")
         after = self._db_songs()
         on_disk = disk_songs(self.lib)

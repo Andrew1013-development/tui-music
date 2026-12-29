@@ -80,6 +80,14 @@ class TestSong:
     def test_increment_unknown_song_raises(self, db):
         with pytest.raises(ValueError):
             db.increment_plays(99)
+    def test_listening_time_adds_up_per_song_and_in_total(self, db, sample_song):
+        song_id = db.add_song(sample_song)
+        assert db.listened == 0.0
+        assert [db.add_listened(song_id, 30.0), db.add_listened(song_id, 12.5)] == [30.0, 42.5]
+        assert db.listened == 42.5
+    def test_listening_time_for_an_unknown_song_raises(self, db):
+        with pytest.raises(ValueError):
+            db.add_listened(99, 30.0)
     def test_delete_song_by_filepath(self, db, sample_song):
         db.add_song(sample_song)
         db.delete_song("filepath", sample_song.filepath)

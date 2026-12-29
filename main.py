@@ -14,10 +14,11 @@ from app.ui.exiting import ExitingScreen
 from app.core.database import Database, UnsupportedDatabaseError
 from app.core.audio import AudioPlayback
 from app.core.config import Configuration
-from app.core.online.presence import RichPresence
+from app.core.online.presence import CLIENT_ID, RichPresence
 from app.core.misc import suy
 from app.core.textual.messages import AppMessage
 from app.core.orchestrator import MessageOrchestrator
+from app.core.controller import LibraryController
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -35,6 +36,7 @@ class TUIMusic(App[None]):
     cf: Configuration
     rp: RichPresence
     mo: MessageOrchestrator
+    library: LibraryController
 
     TITLE = "TUIMusic"
     SUB_TITLE = suy.get_string()
@@ -71,8 +73,9 @@ class TUIMusic(App[None]):
             sys.exit(str(e))
         self.ap = AudioPlayback()
         self.cf = Configuration()
-        self.rp = RichPresence("1450803210024648826")
+        self.rp = RichPresence(CLIENT_ID, enabled=self.cf.rich_presence) # connects to Discord only while the setting is on
         self.mo = MessageOrchestrator(self)
+        self.library = LibraryController(self) # every library write goes through here
     # impose loading screen on top of app screen -> mask loading procedure
     def on_mount(self):
         if self.cf.theme in self.available_themes: # old configs may hold misspelled names, e.g. "cappuccin-mocha"

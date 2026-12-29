@@ -2,10 +2,10 @@ import dataclasses
 import importlib
 import logging
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
-from textual.widgets import OptionList
+from textual.widgets import OptionList, TabbedContent
 
 from app.core.config import Configuration
 from app.core.models import Playlist
@@ -22,7 +22,7 @@ def make_real_app(tmp_path, monkeypatch):
     root_handlers = logging.root.handlers[:]
     main = importlib.import_module("main")  # its basicConfig(force=True) swaps the root handlers
     monkeypatch.setattr(main, "AudioPlayback", MagicMock)  # no audio device
-    monkeypatch.setattr(main, "RichPresence", lambda client_id: MagicMock())  # never touch Discord
+    monkeypatch.setattr(main, "RichPresence", lambda client_id, **kwargs: MagicMock())  # never touch Discord
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     def _make(first_start: bool):
         Configuration("config.toml").first_start = first_start
@@ -188,3 +188,109 @@ async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_
         main.count_event(PlayCounted(song_id))
         await counting_done()
         assert app.is_running
+
+
+async def test_listening_time_is_saved_on_song_change_and_shown_in_statistics(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    for title in ("A", "B"):
+        app.db.add_song(dataclasses.replace(sample_song, title=title, filepath=f"{sample_song.filepath}.{title}", duration=100.0))
+
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+
+        async def saved():
+            for worker in [w for w in app.workers if w.name == "count_event"]:
+                await worker.wait()
+            return app.db.listened
+
+        async def tick(now, position):
+            clock.now, app.ap.current_time = now, position
+            main.track_playback()
+            await pilot.pause()
+
+        app.ap.playing = app.ap.active = True
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        await tick(0, 0)
+        await tick(20, 20)
+        assert await saved() == 0.0  # under 30 s: not saved yet
+
+        app.ap.current_time = 0.0  # a new song loads at the start, as the real player does
+        table.move_cursor(row=1)
+        table.action_select_cursor()  # the next song saves A's 20 s first
+        await pilot.pause()
+        assert await saved() == 20.0
+        await tick(25, 0)
+        await tick(35, 10)
+
+        main.query_one(TabbedContent).active = "statistics"
+        await pilot.pause()
+        assert str(main.query_one("#listen_time").content) == "Listening time: 20 seconds"  # B's 10 s are still unsaved
+
+
+async def test_discord_presence_changes_only_on_pause_resume_loop_and_end(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = SimpleNamespace(
+        current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None,
+        pause=lambda: setattr(app.ap, "playing", False), resume=lambda: setattr(app.ap, "playing", True),
+    )
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0))
+
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+
+        async def tick(now, position, active=True):
+            clock.now, app.ap.current_time, app.ap.active = now, position, active
+            main.track_playback()
+            main.update_ui()  # the 60 Hz progress refresh, which must not reach Discord
+            await pilot.pause()
+
+        app.ap.playing = app.ap.active = True
+        table.action_select_cursor()
+        await pilot.pause()
+        app.rp.reset_mock()  # selecting sends update(song), covered by the songs view tests
+
+        await tick(0, 0)
+        await tick(10, 10)
+        assert app.rp.method_calls == []
+        main.action_toggle_play()
+        main.action_toggle_play()
+        assert app.rp.method_calls == [call.pause(10), call.resume(10)]
+
+        app.rp.reset_mock()
+        await tick(110, 1)  # looped: the position wrapped back near the start
+        assert app.rp.method_calls == [call.seek(1)]
+
+        app.rp.reset_mock()
+        app.ap.playing = False
+        await tick(210, 0, active=False)  # the song ended
+        assert app.rp.method_calls == [call.stop()]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_discord_presence_starts_only_when_the_setting_is_on(tmp_path, monkeypatch, enabled):
+    monkeypatch.chdir(tmp_path)
+    root_handlers = logging.root.handlers[:]
+    main = importlib.import_module("main")
+    monkeypatch.setattr(main, "AudioPlayback", MagicMock)
+    made = []
+    monkeypatch.setattr(main, "RichPresence", lambda client_id, **kwargs: made.append(kwargs) or MagicMock())
+    try:
+        cf = Configuration("config.toml")
+        cf.first_start, cf.rich_presence = False, enabled
+        main.TUIMusic()
+        assert made == [{"enabled": enabled}]
+    finally:
+        for h in logging.root.handlers:
+            h.close()
+        logging.root.handlers[:] = root_handlers

@@ -1,5 +1,3 @@
-from time import time
-
 from textual import on
 from textual.app import ComposeResult
 from textual.screen import ModalScreen, Screen
@@ -91,11 +89,10 @@ class PlaylistCreateModal(ModalScreen):
     @on(Button.Pressed, "#create_button")
     def create_playlist(self):
         try:
-            self.app.db.add_playlist(Playlist(
-                name=self.query_one("#playlist_name", Input).value,
-                description=self.query_one("#playlist_description", Input).value,
-                created=time()
-            ))
+            self.app.library.create_playlist(
+                self.query_one("#playlist_name", Input).value,
+                self.query_one("#playlist_description", Input).value,
+            )
         except DuplicatePlaylistError as e: # stay open so the user can pick another name
             self.notify(str(e), title="Playlists", severity="error")
             return
@@ -128,7 +125,7 @@ class PlaylistEditModal(ModalScreen):
     @on(Button.Pressed, "#edit_button")
     def edit_playlist(self):
         try:
-            self.app.db.update_playlist_fields(
+            self.app.library.edit_playlist(
                 self.playlist.id,
                 self.query_one("#playlist_name", Input).value,
                 self.query_one("#playlist_description", Input).value,
@@ -136,6 +133,7 @@ class PlaylistEditModal(ModalScreen):
         except DuplicatePlaylistError as e:
             self.notify(str(e), title="Playlists", severity="error")
             return
+        self.notify(f"Saved playlist \"{self.query_one("#playlist_name", Input).value}\"", title="Playlists")
         self.dismiss()
     @on(Button.Pressed, "#back_button")
     def dismiss_modal(self):
@@ -159,7 +157,7 @@ class PlaylistSelectionModal(ModalScreen):
         self.playlist_id = int(event.value)
     @on(Button.Pressed, "#add_button")
     def add_to_playlist(self):
-        self.app.db.add_song_to_playlist(self.song_id, self.playlist_id)
+        self.app.library.add_song_to_playlist(self.song_id, self.playlist_id)
         self.dismiss()
     @on(Button.Pressed, "#cancel_button")
     def dismiss_modal(self):

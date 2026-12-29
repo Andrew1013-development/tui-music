@@ -158,12 +158,14 @@ Tests that pinned these bugs (strict xfails, `pytest.raises`) now assert the fix
 - **Problem:** Each call queues a Discord update and writes an INFO log line. Discord accepts only a few presence updates per 20 s, so the queue (unbounded) keeps growing and the presence falls behind. The log file is 19 MB already.
 - **Fix:** Call `rp.update` only on play, pause, resume and seek. Remove it from `update_progress`.
 - **If we skip it:** Memory and log grow for as long as music plays.
+- **Status:** ✅ Fixed on 2026-12-29. `update_progress` no longer calls `rp.update`. Presence changes only on play, pause, resume, seek, a loop back to the start and the end of a song, and `RichPresence`'s thread merges changes and sends the latest at most once every 4 s. In the real app, 5 s of playing made 318 calls before; a whole journey (play, pause, resume, two seeks, next, play to the end) made 7 after. A4 is still open.
 
 **A4. Online features ignore their settings** (`songs.py:L75, L141`, `albums.py:L137`, `playlists.py:L83`, `main.py:L67`)
 - **What this is:** Settings has "Rich presence" and "LRC" switches.
 - **Problem:** No code reads `cf.rich_presence` or `cf.lrc`. Every played song is sent to Discord and to lrclib.net even when the user turned these off. The Discord thread connects at startup no matter what.
 - **Fix:** Guard each `rp.update` and `LRC.get_lyrics` with the setting. Start `RichPresence` only when enabled.
 - **If we skip it:** The app shares what the user listens to against their explicit choice.
+- **Status:** ✅ Fixed on 2026-12-29. `RichPresence` connects to Discord only while `rich_presence` is on. The Settings switch takes effect at once: on mid-song shows the current song, off clears the activity and disconnects. With `lrc` off, nothing is sent to lrclib.net and the lyrics view says lyrics are off; `lrc` applies from the next song. In the real app, from the default config, a played song made no Discord connection and no lrclib.net request; turning the switches on made both.
 
 **A5. File-name parsing loses or deletes songs** (`app/core/database.py:L33, L58, L77`; `app/core/models.py:L69`)
 - **What this is:** Scan, import and update decide which files are audio by their extension.
