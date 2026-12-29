@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from functools import partial
 from abc import ABC, abstractmethod
@@ -12,6 +13,8 @@ from textual.binding import Binding
 from textual.timer import Timer
 from textual.reactive import reactive
 from textual.events import Key
+from textual.markup import escape
+from textual.worker import Worker, WorkerState
 
 from rich.spinner import Spinner
 from rich.table import Table
@@ -26,14 +29,20 @@ from .components.theme import ThemePicker
 
 TIP_DELAY = 1.5
 
+logger = logging.getLogger(__name__)
+
 class StatsCard(Vertical):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.border_title = "Scanning stats"
     def compose(self) -> ComposeResult:
-        yield Static("Songs: ?")
-        yield Static("Albums: ?")
-        yield Static("Artists: ?")
+        yield Static("Songs: ?", id="stats-songs")
+        yield Static("Albums: ?", id="stats-albums")
+        yield Static("Artists: ?", id="stats-artists")
+    def update_counts(self, songs: int, albums: int, artists: int) -> None:
+        self.query_one("#stats-songs", Static).update(f"Songs: {songs}")
+        self.query_one("#stats-albums", Static).update(f"Albums: {albums}")
+        self.query_one("#stats-artists", Static).update(f"Artists: {artists}")
 
 class TipCard(Vertical):
     BINDINGS = [
@@ -52,18 +61,22 @@ class TipCard(Vertical):
         self.display = False
 
 class SpinnerWithText(Widget):
+    """Spins only between start() and stop(), so an idle page runs no timer."""
     _spinner: Spinner
-    _timer: Timer
+    _timer: Timer | None = None
 
     text: reactive[str] = reactive("")
 
     def __init__(self, spinner_name: str = "dots", **kwargs):
         super().__init__(**kwargs)
         self._spinner = Spinner(spinner_name)
-    def on_mount(self):
-        self._timer = self.set_interval(1 / 60, self.refresh)
-    def on_unmount(self):
-        self._timer.stop()
+    def start(self) -> None:
+        if self._timer is None:
+            self._timer = self.set_interval(1 / 60, self.refresh)
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
     def render(self) -> RenderResult:
         grid = Table.grid(padding=(0,1))
         grid.add_column(width=1, no_wrap=True)
@@ -257,7 +270,6 @@ class LibrarySelectionPage(Page):
     def close_file_browser(self, event: FileBrowser.Selected):
         self.query_one("#library-path", Input).value = str(event.path)
         self.app.cf.library_path = str(event.path)
-        self.screen.query_one(LibraryScanningPage).path_changed = True
         self._hide_file_browser()
         self.is_complete = True
         self.screen.refresh_nav()
@@ -270,7 +282,6 @@ class LibrarySelectionPage(Page):
     def check_path(self, event: Input.Submitted) -> None:
         if event.validation_result.is_valid and event.value != self.app.cf.library_path:
             self.app.cf.library_path = event.value
-            self.screen.query_one(LibraryScanningPage).path_changed = True
         self.is_complete = event.validation_result.is_valid
         self.screen.refresh_nav()
 
@@ -296,9 +307,10 @@ class LibraryScanningPage(Page):
     _path: str = ""
     _seen_cnt: int = 0
     _imported: bool = False
+    _scanned_path: str | None = None # the folder the count on screen is for
+    _progress_timer: Timer | None = None
     importing: bool = False
     is_complete: reactive[bool] = reactive(False)
-    path_changed: reactive[bool] = reactive(True)
 
     def compose_content(self) -> ComposeResult:
         yield Static("Scanning your library...", id="title")
@@ -306,36 +318,74 @@ class LibraryScanningPage(Page):
         yield ProgressBar(total=1)
         yield Static("? / ? files", id="file-counter")
         yield StatsCard()
-        yield Button("Start scanning", id="start-scan", disabled=True) # enabled once _refresh_scan has the count
-    #def on_show(self) -> None:
-    #    self.run_worker(self._refresh_scan())
+        yield Button("Start scanning", id="start-scan", disabled=True) # enabled once the count is in
+    def on_show(self) -> None:
+        path = self.app.cf.library_path
+        if path == self._scanned_path or self.importing:
+            return
+        self._scanned_path = path
+        self.is_complete = False # the new folder must be counted, then imported or found empty, before Next
+        self.query_one("#title", Static).update(f"Counting the music in {escape(path)}...")
+        self.query_one("#file-counter", Static).update("? / ? files")
+        self.query_one("#start-scan", Button).disabled = True
+        self.query_one(SpinnerWithText).start()
+        self.screen.refresh_nav()
+        self.run_worker(partial(self._count, path), thread=True, exclusive=True, group="scan", exit_on_error=False)
+    def _count(self, path: str) -> None:
+        """Runs on a worker thread, since a big library takes a while to walk."""
+        total = self.app.db.scan_library(path)
+        self.app.call_from_thread(self._show_count, path, total)
+    def _show_count(self, path: str, total: int) -> None:
+        if path != self.app.cf.library_path or self.importing: # a newer folder was picked while this one was walked
+            return
+        self._total_files = total
+        self.query_one(SpinnerWithText).stop()
+        self.query_one(ProgressBar).update(progress=0, total=total)
+        self.query_one("#file-counter", Static).update(f"0 / {total} files")
+        if total == 0:
+            self.query_one("#title", Static).update(
+                f"No music found in {escape(path)}. TUIMusic reads .mp3, .flac, .aac and .wav files."
+            )
+            self.is_complete = True # setup can finish with an empty library
+        else:
+            self.query_one("#title", Static).update("Scanning complete. Would you like to start importing?")
+            self.query_one("#start-scan", Button).disabled = False
+        self.screen.refresh_nav()
     @on(Button.Pressed, "#start-scan")
     def start_scan(self) -> None:
         self.query_one("#title", Static).update("Importing your library to TUIMusic...")
         self.query_one("#start-scan", Button).disabled = True
+        self.query_one(SpinnerWithText).start()
         self.importing = True
         self._seen_cnt = 0
         self.screen.refresh_nav()
         self._progress_timer = self.set_interval(0.1, self._show_progress)
-        self.run_worker(partial(self._import, self.app.cf.library_path, self._imported), thread=True, exclusive=True)
+        self.run_worker(
+            partial(self._import, self.app.cf.library_path, self._imported),
+            thread=True, exclusive=True, group="import", exit_on_error=False,
+        )
     def _import(self, path: str, purge: bool) -> None:
         """Runs on a worker thread: the callbacks only store values, and the timer shows them."""
         if purge: # a second import replaces the first, e.g. the user went back and picked another folder
             self.app.library.purge_library()
         import_cnt = self.app.library.import_library(path, self._update_path, self._update_progress)
         self.app.call_from_thread(self._finish, import_cnt)
-    def watch_path_changed(self, path_changed: bool) -> None:
-        if path_changed:
-            self.is_complete = False # the new folder must be imported before Next
-            self.run_worker(self._refresh_scan())
-    async def _refresh_scan(self) -> None:
-        self.query_one("#start-scan", Button).disabled = True
-        self._total_files = await self.app.db.scan_library(self.app.cf.library_path)
-        self.query_one(ProgressBar).update(progress=0, total=self._total_files)
-        self.query_one("#file-counter", Static).update(content=f"0 / {self._total_files} files")
-        self.query_one("#title", Static).update(content="Scanning complete. Would you like to start importing?")
-        self.query_one("#start-scan", Button).disabled = False
-        self.path_changed = False
+    @on(Worker.StateChanged)
+    def _worker_failed(self, event: Worker.StateChanged) -> None:
+        if event.state != WorkerState.ERROR or event.worker.group not in ("scan", "import"):
+            return
+        error = event.worker.error
+        logger.error("setup %s failed", event.worker.group, exc_info=error)
+        self.query_one(SpinnerWithText).stop()
+        if event.worker.group == "scan":
+            self._scanned_path = None # count again when the page is shown again
+            self.query_one("#title", Static).update(f"Could not read {escape(self.app.cf.library_path)}: {escape(str(error))}")
+        else:
+            self._stop_progress()
+            self.importing = False
+            self.query_one("#title", Static).update(f"Import failed: {escape(str(error))}")
+            self.query_one("#start-scan", Button).disabled = False # try again, or go back and pick another folder
+        self.screen.refresh_nav()
     def _update_path(self, path: str) -> None:
         self._path = path
     def _update_progress(self, seen_cnt: int):
@@ -344,12 +394,18 @@ class LibraryScanningPage(Page):
         self.query_one(SpinnerWithText).text = self._path
         self.query_one("#file-counter", Static).content = f"{self._seen_cnt} / {self._total_files} files"
         self.query_one(ProgressBar).progress = self._seen_cnt
+    def _stop_progress(self) -> None:
+        if self._progress_timer is not None:
+            self._progress_timer.stop()
+            self._progress_timer = None
     def _finish(self, import_cnt: int) -> None:
         self.importing = False
         self._imported = True
-        self._progress_timer.stop()
+        self._stop_progress()
         self._show_progress()
-        self.query_one("#title", Static).update(f"Importing complete.")
+        self.query_one(SpinnerWithText).stop()
+        self.query_one(StatsCard).update_counts(*self.app.db.count_library())
+        self.query_one("#title", Static).update(f"Imported {import_cnt} new song{'' if import_cnt == 1 else 's'}.")
         self.is_complete = True
         self.screen.refresh_nav()
 
@@ -357,7 +413,11 @@ class SetupFinishedPage(Page):
     def compose_content(self) -> ComposeResult:
         yield Static("Setup finished")
         yield Static("TUIMusic is all yours to use!")
+        yield Static("", id="finish-note")
         yield Button("Start using TUIMusic", id="restart-button")
+    def on_show(self) -> None:
+        empty = self.app.db.count_library()[0] == 0
+        self.query_one("#finish-note", Static).update("Your library is empty. Import music later from Settings." if empty else "")
     @on(Button.Pressed, "#restart-button")
     def complete_setup(self):
         self.post_message(AppRestart())

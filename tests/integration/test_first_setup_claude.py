@@ -1,11 +1,13 @@
+import sqlite3
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
 from textual.app import App
-from textual.widgets import Button, Input
+from textual.widgets import Button, Input, Static
 
 from app.core.controller import LibraryController
-from app.ui.first_setup import FirstSetupScreen
+from app.ui.first_setup import FirstSetupScreen, SpinnerWithText, StatsCard
 
 STYLES = Path(__file__).parents[2] / "app" / "ui" / "styles"
 
@@ -26,8 +28,27 @@ async def click(pilot, selector):
     await pilot.click(selector)
     await pilot.pause(0.3)  # Button ignores clicks during its 0.2 s "-active" effect
 
+async def settle(app, pilot):
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+async def to_scanning(pilot, screen):
+    for _ in range(5):
+        await click(pilot, "#next_button")
+    assert screen.PAGE_IDS[screen.cur_page] == "library-scanning"
+
+def text(screen, selector):
+    return str(screen.query_one(selector).content)
+
+def music_folder(path, *names):
+    path.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (path / name).write_bytes(b"")
+    return path
+
 async def test_nav_buttons_block_incomplete_pages(tmp_path, real_cf, db, monkeypatch):
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)  # no audio device in tests
+    music_folder(tmp_path, "a.mp3")  # an empty folder lets you skip the import
     real_cf.library_path = str(tmp_path)
     app = SetupApp(real_cf, db)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -55,11 +76,11 @@ async def test_nav_buttons_block_incomplete_pages(tmp_path, real_cf, db, monkeyp
         for _ in range(3):
             await click(pilot, "#next_button")
         assert screen.PAGE_IDS[screen.cur_page] == "library-scanning"
+        await settle(app, pilot)
         assert nxt.disabled  # no import yet
 
         await click(pilot, "#start-scan")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle(app, pilot)
         assert not nxt.disabled
         await click(pilot, "#next_button")
         assert screen.PAGE_IDS[screen.cur_page] == "setup-finished"
@@ -83,7 +104,7 @@ async def test_missing_library_folder_does_not_crash(tmp_path, real_cf, db, monk
         await pilot.press("down", "down", "up")  # the message row is disabled, so highlighting skips it
 
 
-async def test_typed_path_is_saved_on_enter_and_rescanned(tmp_path, real_cf, db, monkeypatch):
+async def test_typed_path_is_saved_on_enter_and_counted_on_the_scanning_page(tmp_path, real_cf, db, monkeypatch):
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     other = tmp_path / "Other"
     other.mkdir()
@@ -105,11 +126,14 @@ async def test_typed_path_is_saved_on_enter_and_rescanned(tmp_path, real_cf, db,
 
         path_input.focus()
         await pilot.press("enter")
-        await app.workers.wait_for_complete()
         await pilot.pause()
         assert not nxt.disabled
         assert real_cf.library_path == str(other)
-        assert str(screen.query_one("#file-counter").content) == "0 / 2 files"  # rescanned the typed folder
+
+        for _ in range(3):
+            await click(pilot, "#next_button")
+        await settle(app, pilot)
+        assert text(screen, "#file-counter") == "0 / 2 files"  # counted the typed folder
 
 
 async def test_going_back_and_reimporting_replaces_the_library(tmp_path, real_cf, db, monkeypatch):
@@ -130,6 +154,7 @@ async def test_going_back_and_reimporting_replaces_the_library(tmp_path, real_cf
         assert screen.PAGE_IDS[screen.cur_page] == "library-scanning"
         assert not prev.disabled  # going back is allowed before an import
 
+        await settle(app, pilot)  # Start scanning waits for the count
         await click(pilot, "#start-scan")
         await app.workers.wait_for_complete()
         await pilot.pause()
@@ -159,6 +184,7 @@ async def test_going_back_and_reimporting_replaces_the_library(tmp_path, real_cf
 
 async def test_back_is_blocked_while_importing_and_start_waits_for_the_count(tmp_path, real_cf, db, monkeypatch):
     monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    music_folder(tmp_path, "a.mp3")
     real_cf.library_path = str(tmp_path)
     app = SetupApp(real_cf, db)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -166,10 +192,163 @@ async def test_back_is_blocked_while_importing_and_start_waits_for_the_count(tmp
         page = screen.query_one("LibraryScanningPage")
         start = screen.query_one("#start-scan", Button)
         assert page._total_files == 0  # set before the count arrives, so an early import cannot crash
+        assert start.disabled
         for _ in range(5):
             await click(pilot, "#next_button")
+        await settle(app, pilot)
+        assert not start.disabled  # the count arrived
         page.importing = True  # as start_scan sets it while the worker runs
         screen.refresh_nav()
         assert screen.query_one("#prev_button", Button).disabled
         assert screen.query_one("#next_button", Button).disabled
-        assert not start.disabled  # the count arrived during the walk to this page
+
+
+async def test_scan_waits_until_the_page_is_shown(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    calls = []
+    monkeypatch.setattr(db, "scan_library", lambda path: calls.append(path) or 1)
+    real_cf.library_path = str(tmp_path)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await settle(app, pilot)
+        assert calls == []  # nothing walks the default folder while the user reads page 1
+
+        await to_scanning(pilot, app.screen)
+        await settle(app, pilot)
+        assert calls == [str(tmp_path)]
+
+
+async def test_count_for_latest_path_wins(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    first, second = music_folder(tmp_path / "A"), music_folder(tmp_path / "B")
+    release = threading.Event()
+    def scan(path):
+        if path == str(first):
+            release.wait(5)  # the old folder's walk is slow and finishes last
+            return 5
+        return 2
+    monkeypatch.setattr(db, "scan_library", scan)
+    real_cf.library_path = str(first)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        for _ in range(3):
+            await click(pilot, "#prev_button")
+        path_input = screen.query_one("#library-path", Input)
+        path_input.value = str(second)
+        path_input.focus()
+        await pilot.press("enter")
+        for _ in range(3):
+            await click(pilot, "#next_button")
+        for _ in range(20):
+            if text(screen, "#file-counter") == "0 / 2 files":
+                break
+            await pilot.pause(0.05)
+
+        release.set()
+        await settle(app, pilot)
+        assert text(screen, "#file-counter") == "0 / 2 files"
+        assert screen.query_one("LibraryScanningPage")._total_files == 2
+
+
+async def test_import_error_is_shown_and_controls_come_back(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "lib", "a.mp3"))
+    app = SetupApp(real_cf, db)
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(app.library, "import_library", locked)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+
+        assert app.is_running
+        assert "Import failed: database is locked" in text(screen, "#title")
+        assert screen.query_one("LibraryScanningPage").importing is False
+        assert not screen.query_one("#start-scan", Button).disabled  # try again
+        assert not screen.query_one("#prev_button", Button).disabled  # or pick another folder
+        assert screen.query_one("#next_button", Button).disabled
+        assert screen.query_one(SpinnerWithText)._timer is None
+
+
+async def test_empty_folder_lets_you_continue_without_importing(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "empty", "cover.jpg", "track.m4a"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+
+        assert screen.query_one("#start-scan", Button).disabled
+        assert "No music found" in text(screen, "#title")
+        assert ".mp3, .flac, .aac and .wav" in text(screen, "#title")
+        assert not screen.query_one("#next_button", Button).disabled
+
+        await click(pilot, "#next_button")
+        assert screen.PAGE_IDS[screen.cur_page] == "setup-finished"
+        assert "Your library is empty. Import music later from Settings." in text(screen, "#finish-note")
+
+
+async def test_stats_card_shows_counts_after_import(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "lib", "a.mp3", "b.mp3"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+
+        songs, albums, artists = db.count_library()
+        assert songs == 2
+        card = [str(s.content) for s in screen.query_one(StatsCard).query(Static)]
+        assert card == ["Songs: 2", f"Albums: {albums}", f"Artists: {artists}"]
+        assert text(screen, "#title") == "Imported 2 new songs."
+        await click(pilot, "#next_button")
+        assert text(screen, "#finish-note") == ""
+
+
+async def test_unicode_and_long_paths_import(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "Música" / "日本語", "x" * 196 + ".wav"))
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        await to_scanning(pilot, screen)
+        await settle(app, pilot)
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+
+        assert db.library_count == 1
+        assert text(screen, "#title") == "Imported 1 new song."
+
+
+async def test_spinner_timer_runs_only_while_busy(tmp_path, real_cf, db, monkeypatch):
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+    real_cf.library_path = str(music_folder(tmp_path / "lib", "a.mp3"))
+    release = threading.Event()
+    real_scan = db.scan_library
+    def slow_scan(path):
+        release.wait(5)
+        return real_scan(path)
+    monkeypatch.setattr(db, "scan_library", slow_scan)
+    app = SetupApp(real_cf, db)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = app.screen
+        spinner = screen.query_one(SpinnerWithText)
+        assert spinner._timer is None
+        await to_scanning(pilot, screen)
+        assert spinner._timer is not None  # moving while it counts
+
+        release.set()
+        await settle(app, pilot)
+        assert spinner._timer is None  # idle, waiting for Start scanning
+        await click(pilot, "#start-scan")
+        await settle(app, pilot)
+        assert spinner._timer is None  # import finished

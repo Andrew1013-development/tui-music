@@ -2,7 +2,7 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans to carry out this plan one milestone at a time. Steps use checkbox (`- [ ]`) syntax.
 
-Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1 and M2 done**
+Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1, M2 and M3 done**
 
 **Goal:** a new user, a returning user, and a user who pressed Reset can all get through first setup and land in a working app. Bad config, existing data, import errors and empty folders must not crash setup, mix two libraries or leave setup sounds and timers running.
 
@@ -147,6 +147,14 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** a `drive.py --first-start` run that finishes setup logs `setup audio stopped` in `tuimusic.log`. Add that `logger.info` to `teardown`, since a verify run cannot hear audio.
 
 ### M3: A scanning page you can trust (S4, S6, S7, S10; old R11)
+
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- The spinner also runs while the folder is counted, as "Done when" asks, so the test is `test_spinner_timer_runs_only_while_busy`: no timer before the page is shown, while waiting for **Start scanning**, or after the import.
+- `count_library()` counts the albums and artists that songs link to, not every row of those tables, so leftover rows are not counted.
+- A count that fails shows `Could not read <path>: <error>` and counts again the next time the page is shown. Paths and errors are escaped before they go into markup.
+- The four older tests that relied on scanning at mount, or on an empty folder blocking **Next**, now wait for the count or put a song in the folder.
+- Verified with `drive.py --first-start`: an empty folder finishes into an empty main screen with the note on the last page, and counting `C:\` keeps the spinner moving (3 different frames in 3 snapshots) while **Previous** and **Next** still work.
+- Left for M4: going back after an import and picking an empty folder keeps the songs from the first folder.
 
 **Files:** modify `app/ui/first_setup.py` (`LibraryScanningPage`, `LibrarySelectionPage`, `StatsCard`, `SpinnerWithText`) and `app/core/database.py` (`scan_library`, new `count_library`). Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_database_claude.py`.
 
