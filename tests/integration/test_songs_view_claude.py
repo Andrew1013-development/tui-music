@@ -1,9 +1,11 @@
 from unittest.mock import patch
 
 import pytest
+from textual.widgets import Label
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
 from app.core.models import Song
+from app.core.online.lrc import LRCLyric
 from just_playback.playback import MiniaudioError
 
 
@@ -186,26 +188,12 @@ class TestSongsViewRowSelection:
 
                 lyrics_view = app.query_one(LyricsView)
                 assert lyrics_view.lyrics == []
-    async def test_row_selection_with_synced_lyrics_currently_shows_no_lines(self, make_harness_app, fake_db, fake_ap, fake_rp):
-        # Real, confirmed bug in app/core/online/lrc.py (Phase 7's module,
-        # reached here through SongsView's own dispatch): LRC.parse_lyrics
-        # calls parse_time(match.group(0)) instead of match.group(1)/a
-        # timestamp-only slice, so it passes the WHOLE bracketed match
-        # (e.g. "[00:01.00] hello") into parse_time, which does
-        # timestamp[0:2] expecting digits and gets "[0" instead ->
-        # ValueError, raised on the *first* timestamped line and never
-        # caught inside parse_lyrics itself. SongsView.update_lyrics()'s
-        # broad `except Exception` swallows it, so parsed_lyrics silently
-        # stays []. Net effect: real time-synced lyrics from LRCLIB
-        # currently NEVER display, at all, for any song. Asserted
-        # directly (not xfail) since it's reachable today through this
-        # exact widget flow. The dedicated fix-tracking test for
-        # LRC.parse_lyrics itself belongs in Phase 7.
+    async def test_row_selection_with_synced_lyrics_shows_each_timed_line(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1)
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
 
-        real_synced_lyrics = "[00:01.00] Hello\n[00:05.00] World"
+        real_synced_lyrics = "[00:01.00] Hello\n[01:05.50] World"
         with patch("app.ui.pages.songs.LRC.get_lyrics", return_value=real_synced_lyrics):
             app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
             async with app.run_test() as pilot:
@@ -218,7 +206,8 @@ class TestSongsViewRowSelection:
                 await pilot.pause()
 
                 lyrics_view = app.query_one(LyricsView)
-                assert lyrics_view.lyrics == []
+                assert lyrics_view.lyrics == [LRCLyric(1.0, "Hello", 0), LRCLyric(65.5, "World", 1)]
+                assert [str(label.content) for label in lyrics_view.query(Label)] == ["Hello", "World"]
 
 
 class TestSongsViewSeek:

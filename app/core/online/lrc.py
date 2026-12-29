@@ -1,9 +1,9 @@
 import logging
 from dataclasses import dataclass
 from requests import get
-from re import search, split
+from re import search
 
-__version__ = "v0.0.1"
+__version__ = "v0.0.2"
 logger = logging.getLogger(__name__)
 
 def parse_time(timestamp: str) -> float:
@@ -74,16 +74,13 @@ class LRC:
         lrc_lines = []
         lines = lyrics.split("\n")
         for line in enumerate(lines):
-            match = search(r"\[\d{2}:\d{2}.\d{2}\]\s+([\s\S]+)", line[1])
+            match = search(r"\[(\d{2}:\d{2}\.\d{2})\]\s+([\s\S]+)", line[1])
             logger.info(match)
             if match:
-                lrc_lines.append(LRCLyric(parse_time(match.group(0)), match.group(1), line[0]))
+                lrc_lines.append(LRCLyric(parse_time(match.group(1)), match.group(2), line[0]))
         return lrc_lines
 
 if __name__ == "__main__":
-    #print(LRC.parse_lyrics(
-    #    LRC.get_lyrics("melt", "the neverminds", "", 298)
-    #))
     l = LRC.get_lyrics("Anh Là Ai", "Phuong Ly", "", 257.0448979591837)
     print(l)
     print(LRC.parse_lyrics(l))

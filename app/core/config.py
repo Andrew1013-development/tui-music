@@ -1,51 +1,92 @@
+import locale
 import logging
-from toml import load, dump
+import os
+from datetime import datetime
+from toml import loads, dump, TomlDecodeError
 from pathlib import Path
 from os.path import exists
 
-__version__ = "v0.0.4"
+__version__ = "v0.0.5"
 logger = logging.getLogger(__name__)
 
+def _defaults() -> dict:
+    """Every section and key, with a fresh install's values."""
+    return {
+        "startup": {"first_start": True, "remember": True, "resume": True},
+        "library": {"path": str(Path.home() / "Music"), "update": 0},
+        "playback": {"volume": 100, "volume_interval": 5, "playback_interval": 10, "loop": False, "shuffle": False, "shuffle_algorithm": 0},
+        "online": {"rich_presence": False, "lrc": False, "last_fm": False},
+        "debug": {"logging_level": 20},
+        "appearance": {"color_scheme": 0, "theme": "textual-dark"},
+        # shortcut: build info is hand-copied from utils/update_version.py's config, bump both together
+        "build": {"version": "v0.0.1", "revision": 10, "number": 291, "flag": "A"},
+    }
+
 class Configuration:
+    """
+    Typed settings over config.toml; every setter saves.
+
+    A missing, empty, partial or corrupt file never stops the app: missing keys get their defaults,
+    and a file that cannot be read is kept as config.toml.bad-<time> and replaced with defaults (so first setup runs).
+    """
     config_path: str
     _data: dict
 
     def __init__(self, config_path: str = "config.toml"):
-        logger.info("Initializing configuration manager...")
-        self.config_path = config_path
         logger.info(f"Loading configuration from {config_path}...")
-        if not exists(config_path):
-            self._create_config(config_path)
-        self._data = load(config_path)
+        self.config_path = config_path
+        self._data, rewrite = self._load()
+        if self._fill_missing() or rewrite:
+            self.save()
         logger.info("Configuration loaded successfully")
+    def _load(self) -> tuple[dict, bool]:
+        """The file's tables, or {} if it is missing or unreadable, and whether it must be rewritten as UTF-8."""
+        if not exists(self.config_path):
+            return {}, False
+        raw = Path(self.config_path).read_bytes()
+        # before v0.0.5, save() wrote the locale encoding (cp1252 on Windows), but toml reads UTF-8
+        for encoding, rewrite in (("utf-8-sig", False), (locale.getpreferredencoding(False), True)):
+            try:
+                return loads(raw.decode(encoding)), rewrite
+            except (UnicodeDecodeError, TomlDecodeError):
+                pass
+        backup = f"{self.config_path}.bad-{datetime.now():%Y%m%d-%H%M%S}"
+        os.replace(self.config_path, backup)
+        logger.warning(f"{self.config_path} could not be read, so it was moved to {backup} and replaced with defaults")
+        return {}, False
+    def _fill_missing(self) -> bool:
+        """Add missing sections and keys from the defaults, keeping every value the file has. Returns whether anything was added."""
+        added = False
+        for section, values in _defaults().items():
+            if not isinstance(self._data.get(section), dict):
+                self._data[section] = {}
+            for key, value in values.items():
+                if key not in self._data[section]:
+                    self._data[section][key] = value
+                    added = True
+        return added
     def save(self):
-        with open(self.config_path, "w") as f:
-            dump(self._data, f)
+        """Write a temp file, then swap it in, so a failed write leaves the old file whole."""
+        tmp_path = f"{self.config_path}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                dump(self._data, f)
+            os.replace(tmp_path, self.config_path)
+        except BaseException:
+            if exists(tmp_path):
+                os.remove(tmp_path)
+            raise
     def reset_config(self):
-        self.first_start = True
+        self._data["startup"]["first_start"] = True
         self.restore_to_original()
     def restore_to_original(self):
-        self.remember = True
-        self.resume = True
-        self.library_path = str(Path.home() / "Music") # default home path -> Music folder
-        self.library_update = 0
-        self.volume = 100
-        self.volume_interval = 5
-        self.playback_interval = 10
-        self.loop = False
-        self.shuffle = False
-        self.shuffle_algorithm = 0
-        self.rich_presence = False
-        self.lrc = False
-        self.last_fm = False
-        self.logging_level = 20
-        self.color_scheme = 0
-        self.theme = "textual-dark"
-    def _create_config(self, config_path: str):
-        self._data = {s: {} for s in ("startup", "library", "playback", "online", "debug", "appearance")}
-        # shortcut: build info is hand-copied from utils/update_version.py's config, bump both together
-        self._data["build"] = {"version": "v0.0.1", "revision": 10, "number": 291, "flag": "A"}
-        self.reset_config() # setters fill every section and save() writes the file
+        """Default every setting except first_start and the build info, in one save."""
+        first_start = self.first_start
+        for section, values in _defaults().items():
+            if section != "build":
+                self._data[section].update(values)
+        self._data["startup"]["first_start"] = first_start
+        self.save()
     # startup settings
     @property
     def first_start(self) -> bool:

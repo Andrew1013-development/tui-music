@@ -54,4 +54,4 @@ Branch `db-controller` follows `PLAN.md`, one commit per phase, each verified be
 
 ## Versioning
 
-Version strings look like `v0.0.1-10-271-A`: major.minor.patch, revision, build number (days since 2025-12-07), and a flag (`A`, `B`, `RC`, or none for a release). The build info in `Configuration._create_config` is copied by hand from `utils/update_version.py`, so bump both together.
+Version strings look like `v0.0.1-10-271-A`: major.minor.patch, revision, build number (days since 2025-12-07), and a flag (`A`, `B`, `RC`, or none for a release). The build info in `_defaults()` in `app/core/config.py` is copied by hand from `utils/update_version.py`, so bump both together.
