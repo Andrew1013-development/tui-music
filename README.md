@@ -17,7 +17,7 @@ A music player, now in your terminal.
 ### Method 2: Manual installation
 
 ## How to contribute
-For more information on how to contribute, please kindly read the [CONTRIBUTING.md](./docs/CONTRIBUTING.md) file at the root of the repository.
+For more information on how to contribute, please kindly read the [CONTRIBUTING.md](./CONTRIBUTING.md) file at the root of the repository.
 
 ## Versioning scheme
 Short form: v[major].[minor].[patch]-[revision]-[build_number][version_flag]
