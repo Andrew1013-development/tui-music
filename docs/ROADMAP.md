@@ -58,8 +58,8 @@ Release:
 
 ### Not on the roadmap yet (found in the audit)
 - [x] Reverse `test_row_selection_with_synced_lyrics_currently_shows_no_lines` in `tests/integration/test_songs_view_claude.py`. It is now `test_row_selection_with_synced_lyrics_shows_each_timed_line` and checks that the timed lines are displayed.
-- [ ] Restore or replace `utils/update_version.py`. It was deleted, but `_defaults()` in `app/core/config.py` and `CLAUDE.md` still say to copy build info from it.
-- [ ] `CLAUDE.md` still points to the deleted `scripts/run_app.*`.
+- [x] Drop the references to the deleted `utils/update_version.py`. The build info now lives only in `_defaults()` in `app/core/config.py`, and you bump it by hand.
+- [x] Drop `CLAUDE.md`'s pointer to the deleted `scripts/run_app.*`.
 - [ ] `.github/workflows/formal.yml` runs the whole suite instead of `tests/formal`, and its step is labelled "Python 3.10".
 - [ ] The About page lists old library and Python versions.
 - [ ] Statistics shows "Listening time: ? hours".

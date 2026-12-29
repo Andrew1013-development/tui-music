@@ -8,7 +8,7 @@ TUIMusic is a terminal music player built on Textual (Python 3.14 in CI, which r
 
 ```powershell
 pip install -r requirements.txt -r requirements-dev.txt
-textual run --dev main.py                 # run the app (scripts/run_app.*)
+textual run --dev main.py                 # run the app
 textual serve --dev main.py               # serve it in a browser (scripts/run_web.*)
 pytest --cov=app                          # full suite, as CI runs it (scripts/run_tests.*)
 python -m pytest tests/integration/test_database_claude.py::TestPlaylist -q -p no:cacheprovider
@@ -54,4 +54,4 @@ Localization uses Babel: `scripts/run_l10n.* <lang>` extracts strings into `loca
 
 ## Versioning
 
-Version strings look like `v0.0.1-10-271-A`: major.minor.patch, revision, build number (days since 2025-12-07), and a flag (`A`, `B`, `RC`, or none for a release). The build info in `_defaults()` in `app/core/config.py` is copied by hand from `utils/update_version.py`, so bump both together.
+Version strings look like `v0.0.1-10-271-A`: major.minor.patch, revision, build number (days since 2025-12-07), and a flag (`A`, `B`, `RC`, or none for a release). The build info lives only in `_defaults()` in `app/core/config.py`. Bump it by hand.

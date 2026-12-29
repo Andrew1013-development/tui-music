@@ -18,7 +18,7 @@ def _defaults() -> dict:
         "online": {"rich_presence": False, "lrc": False, "last_fm": False},
         "debug": {"logging_level": 20},
         "appearance": {"color_scheme": 0, "theme": "textual-dark"},
-        # shortcut: build info is hand-copied from utils/update_version.py's config, bump both together
+        # the build info lives only here; bump it by hand (number = days since 2025-12-07, see CLAUDE.md)
         "build": {"version": "v0.0.1", "revision": 10, "number": 291, "flag": "A"},
     }
 
