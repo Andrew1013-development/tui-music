@@ -16,10 +16,12 @@ def make(monkeypatch):
     return SetupAudioPlayback()
 
 
-def test_assets_resolve_from_any_working_directory(tmp_path, monkeypatch):
+def test_every_sound_resolves_from_any_working_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    for path in (SetupAudioPlayback.BGM_TRACK, SetupAudioPlayback.SFX_BACK, SetupAudioPlayback.SFX_CONFIRM):
-        assert os.path.exists(path), path
+    sounds = {name: path for name, path in vars(SetupAudioPlayback).items() if name == "BGM_TRACK" or name.startswith("SFX_")}
+    assert sounds.keys() == {"BGM_TRACK", "SFX_CONFIRM", "SFX_BACK"}  # the only sounds the wizard plays
+    for name, path in sounds.items():
+        assert os.path.exists(path), name
 
 
 def test_bgm_starts_audible_and_m_toggles(monkeypatch):

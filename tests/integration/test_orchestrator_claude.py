@@ -6,6 +6,7 @@ from app.core.config import Configuration
 from app.core.controller import LibraryController
 from app.core.database import Database
 from app.core.orchestrator import MessageOrchestrator
+from app.ui.first_setup import FirstSetupScreen
 from app.core.textual.messages import (
     AppMessage,
     AppStart,
@@ -161,13 +162,18 @@ class TestDatabaseUpdateDispatch:
 
 
 class TestAppStartDispatch:
+    @pytest.fixture(autouse=True)
+    def no_setup_audio(self, monkeypatch):  # AppStart builds a FirstSetupScreen, which opens setup audio
+        monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
     async def test_first_start_true_pushes_first_setup_screen(self, make_app):
         app = make_app(first_start=True)
         mo = MessageOrchestrator(app)
 
         await mo.orchestrate(AppStart())
 
-        assert app.call_order == ["pop_screen", ("push_screen", "first-setup")]
+        assert app.call_order[0] == "pop_screen"
+        (_, screen), = app.call_order[1:]
+        assert isinstance(screen, FirstSetupScreen)  # a fresh instance, so finishing setup can remove it
     async def test_first_start_false_pushes_main_screen(self, make_app):
         app = make_app(first_start=False)
         mo = MessageOrchestrator(app)
@@ -219,10 +225,40 @@ class TestAppRestartDispatch:
 
 
 class TestAppResetDispatch:
-    async def test_reset_goes_through_the_controller(self, orchestrator):
+    @pytest.fixture(autouse=True)
+    def no_real_screens(self, monkeypatch):  # AppReset builds a FirstSetupScreen (setup audio) and a MainScreen (needs a running app)
+        monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", MagicMock)
+        monkeypatch.setattr("app.ui.main.MainScreen", MagicMock(name="MainScreen"))
+    @pytest.fixture
+    def reset_app(self, orchestrator):
         app, mo = orchestrator
+        app.cf.theme, app.cf.rich_presence = "textual-dark", False  # what reset_config leaves
+        order = []
+        app.get_screen("main").tracker.stop.side_effect = lambda: order.append("stop counting")
+        app.ap.stop.side_effect = lambda: order.append("stop playback")
+        app.library.reset.side_effect = lambda: order.append("reset")
+        app.switch_screen.side_effect = lambda screen: order.append(("switch_screen", screen))
+        app.uninstall_screen.side_effect = lambda name: order.append(("uninstall_screen", name))
+        app.install_screen.side_effect = lambda screen, name: order.append(("install_screen", screen, name))
+        return app, mo, order
+    async def test_reset_goes_through_the_controller(self, reset_app):
+        app, mo, _ = reset_app
         await mo.orchestrate(AppReset())
         app.library.reset.assert_called_once_with()
+    async def test_reset_stops_playback_resets_then_opens_a_fresh_wizard(self, reset_app):
+        app, mo, order = reset_app
+        await mo.orchestrate(AppReset())
+
+        assert order[:3] == ["stop counting", "stop playback", "reset"]  # song ids restart after the purge
+        (_, wizard), uninstall, (_, main, name) = order[3:]
+        assert isinstance(wizard, FirstSetupScreen)  # a fresh one, so finishing removes it (M2)
+        assert uninstall == ("uninstall_screen", "main")  # off the stack now, so the switch removes the old MainScreen
+        assert name == "main" and main is not app.get_screen("main")  # setup finishes into a new one
+        assert app.theme == "textual-dark"  # the reset theme shows at once
+        app.rp.stop.assert_called_once_with()  # Discord forgets the purged song
+        app.rp.set_enabled.assert_called_once_with(False)  # and follows the reset setting
+        assert app.action_quit.await_count == 0  # Reset used to close the app
+        assert app.exit.called is False
 
 
 class TestMessageDispatchIsolation:

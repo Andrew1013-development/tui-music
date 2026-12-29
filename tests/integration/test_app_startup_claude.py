@@ -1,6 +1,8 @@
+import asyncio
 import dataclasses
 import importlib
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -9,10 +11,11 @@ from textual.widgets import OptionList, TabbedContent
 
 from app.core.config import Configuration
 from app.core.models import Playlist
-from app.core.textual.messages import AppRestart, DatabaseUpdate
+from app.core.textual.messages import AppExit, AppRestart, AppStart, DatabaseUpdate
 from app.core.tracker import PlayCounted
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
+from app.ui.modals import ResetModal
 
 
 @pytest.fixture
@@ -34,12 +37,32 @@ def make_real_app(tmp_path, monkeypatch):
 
 
 async def wait_for_screen(app, pilot, screen_class):
-    for _ in range(60):  # the loading screen hands off after 2.5 s
+    for _ in range(60):  # 6 s, generous: building MainScreen takes under 1 s
         if isinstance(app.screen, screen_class):
             await pilot.pause()  # the screen is active before its widgets are composed
             return
         await pilot.pause(0.1)
     raise AssertionError(f"never reached {screen_class.__name__}, stuck on {type(app.screen).__name__}")
+
+
+@pytest.mark.parametrize("first_start, first_screen", [(False, MainScreen), (True, FirstSetupScreen)])
+async def test_startup_and_quit_have_no_fixed_wait(make_real_app, first_start, first_screen):
+    app = make_real_app(first_start=first_start)
+    sent = {}
+    def record(message):  # not the time to the first screen, which is mostly MainScreen building itself
+        if isinstance(message, (AppStart, AppExit)):
+            sent.setdefault(type(message), time.monotonic())
+    started = time.monotonic()
+    async with app.run_test(size=(160, 50), message_hook=record) as pilot:
+        await wait_for_screen(app, pilot, first_screen)
+        assert sent[AppStart] - started < 1.0  # the loading screen hands off as soon as it mounts
+
+        started = time.monotonic()
+        await pilot.press("ctrl+q")  # through the exiting screen
+        while app.return_code is None and time.monotonic() - started < 5:
+            await asyncio.sleep(0.01)
+        assert app.return_code == 0
+        assert sent[AppExit] - started < 1.0
 
 
 async def test_normal_start_builds_one_visible_main_screen(make_real_app, sample_song):
@@ -66,6 +89,193 @@ async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, 
         assert app.screen.query_one("#songs_view").row_count == 1
         assert app.cf.first_start is False
         assert Configuration("config.toml").first_start is False  # saved, so the next launch skips the wizard
+
+
+async def test_finishing_setup_unmounts_the_wizard_and_stops_its_audio(make_real_app, monkeypatch):
+    teardowns = []
+    class FakeSetupAudio(MagicMock):
+        def teardown(self):
+            teardowns.append(self)
+    monkeypatch.setattr("app.ui.first_setup.SetupAudioPlayback", FakeSetupAudio)
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert (wizard.is_attached, wizard.is_running) == (False, False)  # removed, so its timers stopped
+        assert len(teardowns) == 1  # the background music stopped with it
+        assert not any(isinstance(s, FirstSetupScreen) for s in app.screen_stack)
+
+
+async def setup_workers_done(app, pilot):
+    for worker in [w for w in app.workers if w.group in ("scan", "import")]:  # not the folder tree's loader, which never finishes
+        await worker.wait()
+    await pilot.pause()
+
+
+async def reset_from_settings(app, pilot):
+    """Settings tab, Reset, then confirm in the ResetModal."""
+    app.screen.query_one(TabbedContent).active = "settings"
+    await pilot.pause()
+    app.screen.query_one("#reset-button").scroll_visible(animate=False)
+    await pilot.pause()
+    await pilot.click("#reset-button")
+    await wait_for_screen(app, pilot, ResetModal)
+    await pilot.click("#confirm-reset")
+    await wait_for_screen(app, pilot, FirstSetupScreen)
+
+
+async def test_confirmed_reset_opens_a_fresh_wizard(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    app.cf.theme = "tokyo-night"
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        old_main = app.screen
+        assert app.theme == "tokyo-night"
+        app.ap.playing = True  # a song is playing
+
+        await reset_from_settings(app, pilot)
+        await pilot.pause()
+        wizard = app.screen
+        assert str(wizard.query_one("#setup-progress").content) == "Setup - 1 of 7"
+        assert app.ap.stop.call_count == 1
+        assert app.cf.first_start is True
+        assert Configuration("config.toml").first_start is True  # saved, so quitting now reopens setup
+        assert app.theme == "textual-dark"
+        assert app.db.get_all_songs() == []
+        assert wizard.query_one("#existing-library").display is False  # purged before the wizard counted the library
+        assert (old_main.is_attached, old_main.is_running) == (False, False)  # its stale settings and timers went with it
+        assert sum(isinstance(s, MainScreen) for s in app.screen_stack) == 0
+
+
+async def test_finishing_after_reset_shows_the_new_import(make_real_app, sample_song, tmp_path):
+    folder = tmp_path / "new library"
+    folder.mkdir()
+    for name in ("one.mp3", "two.mp3"):
+        (folder / name).write_bytes(b"")
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        old_main = app.screen
+        await reset_from_settings(app, pilot)
+        wizard = app.screen
+
+        for _ in range(2):
+            await pilot.click("#next_button")
+            await pilot.pause(0.3)  # Button ignores clicks during its 0.2 s "-active" effect
+        path_box = wizard.query_one("#library-path")
+        path_box.value = str(folder)
+        path_box.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.cf.library_path == str(folder)
+        for _ in range(3):
+            await pilot.click("#next_button")
+            await pilot.pause(0.3)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-scanning"
+        await setup_workers_done(app, pilot)
+        await pilot.click("#start-scan")
+        await setup_workers_done(app, pilot)
+        assert str(wizard.query_one("#title").content) == "Imported 2 new songs."
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        assert [s for s in app.screen_stack if isinstance(s, MainScreen)] == [main]
+        assert main.query_one("#songs_view").row_count == 2
+        assert main.query_one("#library_path").value == str(folder)  # Settings shows the folder setup picked, so its Import uses it
+        assert main is not old_main
+        assert app.cf.first_start is False
+
+
+async def tab_to(app, pilot, selector):
+    """Move focus with Tab only, as a keyboard user would."""
+    target = app.screen.query_one(selector)
+    for _ in range(40):
+        if app.focused is target:
+            return
+        await pilot.press("tab")
+    raise AssertionError(f"Tab never reached {selector}; focus is on {app.focused!r}")
+
+
+async def press_next(app, pilot, times=1):
+    await tab_to(app, pilot, "#next_button")
+    for _ in range(times):
+        await pilot.press("enter")
+        await pilot.pause(0.3)  # Button ignores enter, like a click, during its 0.2 s "-active" effect
+
+
+async def test_wizard_can_be_finished_with_keyboard_only(make_real_app, tmp_path):
+    folder = tmp_path / "keyboard library"
+    folder.mkdir()
+    for name in ("one.mp3", "two.mp3"):
+        (folder / name).write_bytes(b"")
+    app = make_real_app(first_start=True)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, FirstSetupScreen)
+        wizard = app.screen
+        await press_next(app, pilot, times=2)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-selection"
+
+        await tab_to(app, pilot, "#library-path")
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await pilot.pause()
+        assert app.cf.library_path == str(folder)
+
+        await press_next(app, pilot, times=3)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "library-scanning"
+        await setup_workers_done(app, pilot)
+        await tab_to(app, pilot, "#start-scan")
+        await pilot.press("enter")
+        await setup_workers_done(app, pilot)
+        assert str(wizard.query_one("#title").content) == "Imported 2 new songs."
+
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "setup-finished"
+        await tab_to(app, pilot, "#restart-button")
+        await pilot.press("enter")
+        await wait_for_screen(app, pilot, MainScreen)
+        assert app.screen.query_one("#songs_view").row_count == 2
+        assert Configuration("config.toml").first_start is False
+
+
+async def test_reset_shows_default_choices_in_setup_and_setup_choices_in_settings(make_real_app, sample_song, tmp_path):
+    folder = tmp_path / "after reset"
+    folder.mkdir()
+    Configuration("config.toml").remember = False
+    Configuration("config.toml").lrc = True
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        assert (app.screen.query_one("#remember").value, app.screen.query_one("#lrc").value) == (False, True)
+
+        await reset_from_settings(app, pilot)
+        wizard = app.screen
+        assert wizard.query_one("#remember").value is True  # the wizard's pages read the reset config
+        assert wizard.query_one("#lrc").value is False
+        await press_next(app, pilot, times=2)
+        await tab_to(app, pilot, "#library-path")  # Reset restored the default ~/Music, which may not exist
+        await pilot.press("end", "ctrl+u", *str(folder), "enter")
+        await press_next(app, pilot)
+        assert wizard.PAGE_IDS[wizard.cur_page] == "playback-settings"
+        wizard.query_one("#resume").toggle()  # a choice made in setup
+        await pilot.pause()
+        assert app.cf.resume is False
+
+        await app.mo.orchestrate(AppRestart())
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        assert main.query_one("#remember").value is True  # defaults, not the values from before Reset
+        assert main.query_one("#lrc").value is False
+        assert main.query_one("#resume").value is False  # and the choice made in setup
+        saved = Configuration("config.toml")
+        assert (saved.remember, saved.lrc, saved.resume) == (True, False, False)
 
 
 def add_songs(app, sample_song, titles):

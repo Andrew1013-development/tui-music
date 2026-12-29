@@ -8,7 +8,6 @@ from textual.logging import TextualHandler
 
 from app.ui.main import MainScreen
 from app.ui.loading import LoadingScreen
-from app.ui.first_setup import FirstSetupScreen
 from app.ui.exiting import ExitingScreen
 
 from app.core.database import Database, UnsupportedDatabaseError
@@ -57,12 +56,12 @@ class TUIMusic(App[None]):
         # components
         "./app/ui/styles/components/theme.tcss",
         "./app/ui/styles/components/file.tcss",
+        "./app/ui/styles/components/options.tcss",
     ]
     SCREENS = {
         "main": MainScreen,
         "loading": LoadingScreen,
         "exiting": ExitingScreen,
-        "first-setup": FirstSetupScreen,
     }
 
     def __init__(self):

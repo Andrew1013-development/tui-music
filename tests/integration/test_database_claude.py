@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 from time import time
 
 import pytest
@@ -228,20 +229,41 @@ class TestGenre:
 
 
 class TestLibrary:
-    async def test_scan_library_counts_matching_extensions(self, db, tmp_path):
+    def test_scan_library_counts_matching_extensions(self, db, tmp_path):
         (tmp_path / "a.mp3").write_bytes(b"")
         (tmp_path / "b.flac").write_bytes(b"")
         (tmp_path / "notes.txt").write_bytes(b"")  # not a recognised extension
-        count = await db.scan_library(str(tmp_path))
+        count = db.scan_library(str(tmp_path))
         assert count == 2
-    async def test_scan_library_uppercase_extension_is_still_counted(self, db, tmp_path):
+    def test_scan_library_uppercase_extension_is_still_counted(self, db, tmp_path):
         (tmp_path / "a.MP3").write_bytes(b"")
-        count = await db.scan_library(str(tmp_path))
+        count = db.scan_library(str(tmp_path))
         assert count == 1
-    async def test_scan_library_skips_extensionless_and_dotted_names(self, db, tmp_path):
+    def test_scan_library_skips_extensionless_and_dotted_names(self, db, tmp_path):
         (tmp_path / "README").write_bytes(b"")
         (tmp_path / "01. Intro.mp3").write_bytes(b"")
-        assert await db.scan_library(str(tmp_path)) == 1
+        assert db.scan_library(str(tmp_path)) == 1
+    def test_interrupted_import_commits_nothing(self, db, tmp_path, monkeypatch):
+        for name in ("a.mp3", "b.mp3", "c.mp3"):
+            (tmp_path / name).write_bytes(b"")
+        real_insert, inserted = Database._insert_song, []
+        def insert(self, cursor, song):
+            if len(inserted) == 1:
+                raise KeyboardInterrupt  # the user quits mid-import
+            inserted.append(song)
+            return real_insert(self, cursor, song)
+        monkeypatch.setattr(Database, "_insert_song", insert)
+        with pytest.raises(KeyboardInterrupt):
+            db.import_library(str(tmp_path))
+        monkeypatch.undo()
+        assert db.get_all_songs() == []  # one transaction: nothing half-imported is left behind
+    def test_count_library_counts_songs_and_what_they_link_to(self, db, sample_song):
+        assert db.count_library() == (0, 0, 0)
+        db.add_song(sample_song)
+        db.add_song(dataclasses.replace(sample_song, title="second", filepath="/second.mp3"))
+        assert db.count_library() == (2, 1, 1)  # same album and artist
+        db.purge_library(lambda: None)
+        assert db.count_library() == (0, 0, 0)
     async def test_import_library_adds_songs_with_fallback_metadata(self, db, tmp_path):
         (tmp_path / "song1.mp3").write_bytes(b"not real audio")
         (tmp_path / "song2.flac").write_bytes(b"not real audio either")

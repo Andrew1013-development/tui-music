@@ -2,7 +2,7 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans to carry out this plan one milestone at a time. Steps use checkbox (`- [ ]`) syntax.
 
-Date: 2026-12-29 · Branch: `library-controller` (Phase 4 of `PLAN.md` in progress, uncommitted) · Status: **draft, nothing implemented**
+Date: 2026-12-29 · Written on `library-controller`, before Phase 4 of `PLAN.md` was committed · Status: **M1 to M7 done** (2026-12-29)
 
 **Goal:** a new user, a returning user, and a user who pressed Reset can all get through first setup and land in a working app. Bad config, existing data, import errors and empty folders must not crash setup, mix two libraries or leave setup sounds and timers running.
 
@@ -56,7 +56,7 @@ Each has a recommendation that the milestones assume. Change it here before the 
 
 | # | Question | Recommendation |
 |---|---|---|
-| D1 | Data files (`config.toml`, `database.db`, `tuimusic.log`) are relative to the working directory, so launching from another folder means a fresh wizard and a new empty DB. Fix now? | **No, give it its own plan.** It moves the owner's real data and touches every launcher script. Mention it in `INSTALLATION.md` (M7). |
+| D1 | Data files (`config.toml`, `database.db`, `tuimusic.log`) are relative to the working directory, so launching from another folder means a fresh wizard and a new empty DB. Fix now? | **No, give it its own plan.** It moves the owner's real data and touches every launcher script. Mention it in `INSTALLATION.md` (M7). **Decided by the owner (2026-12-29):** as recommended. The folder TUIMusic runs from is its installation folder and holds its runtime files; `INSTALLATION.md` says to start it from there. |
 | D2 | The wizard opens and the DB already has songs. What happens? | **Ask, with "Keep them and add new files" selected.** "Replace them with this folder" purges first. (M4) |
 | D3 | The chosen folder has 0 supported files. | **Allow finishing.** Keep **Start scanning** disabled, explain which formats are read, enable **Next**, and say on the last page that the library can be imported later from Settings. (M3) |
 | D4 | What does the Online page offer? | **Only the 3 services with a config flag (LRCLIB, Discord, Last.fm), off by default, and make each flag actually gate its calls.** ListenBrainz and MusicBrainz have no flag, so leave them out. Drop the album-art promise. (M6) |
@@ -92,7 +92,7 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M1: A config file that cannot brick startup (S2, S15; old A9)
 
-**Status:** done on 2026-12-29, not committed. Where it differs from the steps below:
+**Status:** done and committed on 2026-12-29 (`7f7bf31`). Where it differs from the steps below:
 - S15 was added. `save()` writes UTF-8. A file that is not valid UTF-8 is read again in the locale encoding (what older versions wrote) and rewritten as UTF-8, so the user keeps their settings. Only a file that fails both is backed up. A UTF-8 BOM is accepted.
 - A section that is not a table (for example `playback = 5`) is replaced with its defaults.
 - `_create_config` is gone. The defaults live in `_defaults()` in `app/core/config.py`, and `CLAUDE.md` and `docs/ROADMAP.md` now point there. Module `__version__` is `v0.0.5`.
@@ -128,6 +128,11 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M2: The wizard ends when setup ends (S1)
 
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- Textual never sets `is_mounted` back to False when it removes a screen, so the test asserts `is_attached` and `is_running` are both False instead. Before the fix both were True.
+- `TestAppStartDispatch` in `test_orchestrator_claude.py` now builds a real `FirstSetupScreen`, so an autouse fixture replaces `SetupAudioPlayback` there.
+- Verified with `drive.py --first-start` through all 7 pages: `setup audio stopped` is logged 0.5 s after `AppRestart`, while the main screen stays open 3 s more.
+
 **Files:** modify `main.py` (`SCREENS`), `app/core/orchestrator.py` (`AppStart` branch). Tests: `tests/integration/test_app_startup_claude.py`, `tests/integration/test_orchestrator_claude.py`.
 
 **Interfaces:**
@@ -142,6 +147,14 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** a `drive.py --first-start` run that finishes setup logs `setup audio stopped` in `tuimusic.log`. Add that `logger.info` to `teardown`, since a verify run cannot hear audio.
 
 ### M3: A scanning page you can trust (S4, S6, S7, S10; old R11)
+
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- The spinner also runs while the folder is counted, as "Done when" asks, so the test is `test_spinner_timer_runs_only_while_busy`: no timer before the page is shown, while waiting for **Start scanning**, or after the import.
+- `count_library()` counts the albums and artists that songs link to, not every row of those tables, so leftover rows are not counted.
+- A count that fails shows `Could not read <path>: <error>` and counts again the next time the page is shown. Paths and errors are escaped before they go into markup.
+- The four older tests that relied on scanning at mount, or on an empty folder blocking **Next**, now wait for the count or put a song in the folder.
+- Verified with `drive.py --first-start`: an empty folder finishes into an empty main screen with the note on the last page, and counting `C:\` keeps the spinner moving (3 different frames in 3 snapshots) while **Previous** and **Next** still work.
+- Left for M4: going back after an import and picking an empty folder keeps the songs from the first folder. (M4 now says so on the page.)
 
 **Files:** modify `app/ui/first_setup.py` (`LibraryScanningPage`, `LibrarySelectionPage`, `StatsCard`, `SpinnerWithText`) and `app/core/database.py` (`scan_library`, new `count_library`). Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_database_claude.py`.
 
@@ -172,6 +185,15 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M4: Setup over an existing library (S3; D2)
 
+**Status:** done on 2026-12-29 on branch `first-setup-m2`. Where it differs from the steps below:
+- The count of songs is read when the scanning page mounts, which is when the wizard opens. A note above the choice reads "Your library already has N songs."
+- The choice is disabled while an import runs (`test_choice_is_locked_while_importing`).
+- An empty folder no longer hides songs that stay in the library: the page adds "Your library keeps its N songs." Nothing is purged without **Start scanning**.
+- `test_interrupted_import_commits_nothing` passed before the change. It pins the single transaction in `import_library`, since `KeyboardInterrupt` skips the per-file `except Exception`.
+- `test_keep_adds_only_new_files` also passed before the change, since import already skipped known paths. Keep is now a choice.
+- With Keep selected over an earlier library, a second import in the same wizard adds to the first instead of replacing it. Select Replace to start over.
+- Verified with `drive.py`: imported the 3 seed songs, quit on page 7, relaunched with `--reuse`, chose Replace with a 2-song folder B and finished. `MainScreen` and `db.json` hold only B's 2 songs, and `first_start = false`.
+
 **Files:** modify `app/ui/first_setup.py` (`LibraryScanningPage`). Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_database_claude.py`.
 
 **Interfaces:**
@@ -193,6 +215,18 @@ These are inputs that no milestone's main tests cover and that a real user will 
 
 ### M5: Reset asks first, then goes straight into setup (S5; D6)
 
+**Status:** done on 2026-12-29 on branch `first-setup-m5`. Where it differs from the steps below:
+- Reset did not leave the user on `MainScreen`, as S5 says. It also called `action_quit`, so the app closed 2.5 s later. It no longer quits.
+- `MainScreen` is replaced, not kept. The `AppReset` branch switches to the wizard, which takes the old one off the stack. It then uninstalls `"main"`, so the switch removes the old screen, and installs a new `MainScreen()` that setup finishes into. A kept one shows the old values: after setup picked another folder, Settings still showed the old path in `#library_path`, and **Import** reads that box and saves it back to `cf.library_path`. The now-playing bar also kept the purged song. `test_finishing_after_reset_shows_the_new_import` failed this way with the design in step 3. So `test_confirmed_reset_opens_a_fresh_wizard` checks that the old `MainScreen` is removed (`is_attached` and `is_running` both False) instead of counting its rows.
+- The branch also stops the old screen's play counter first, as **Purge** does, since song ids restart. It clears Discord presence (`rp.stop()`) and applies the reset `rich_presence` (off) straight away, like the theme. The theme comes from `cf.theme` (`textual-dark` after the reset), not a second copy of the default.
+- `ResetModal`: Escape also cancels. "Reset TUIMusic?" is its title, with the rest of the approved text below it. Its style is in `quit_modal.tcss`, so `CSS_PATH` is unchanged.
+- The cancel test checks that no `AppReset` was posted, because the Settings harness has no orchestrator to call `fake_library.reset`. `test_reset_posts_app_reset_and_awaits_action_quit` became `test_confirmed_reset_posts_app_reset_and_does_not_quit`. Also new: `test_escape_cancels_the_reset`, and an order test in `TestAppResetDispatch`.
+- After a reset the scanning page offers no Keep/Replace, because the purge runs before the wizard counts the library (M4).
+- Verified with `drive.py` (`m5-cancel`, `m5-reset-c`):
+  - Cancel, Enter on the focused **Cancel**, and Escape each close the modal. `config.toml` keeps the seed values (volume 50, `first_start = false`) and the 3 songs stay.
+  - With a song playing, Reset → Cancel keeps it playing. Reset → confirm logs `Stopping playback` and opens `Setup - 1 of 7` with the default `~/Music` path. The typed seed folder imports (`Imported 3 new songs.`), and finishing opens `MainScreen` with 3 rows, an empty now-playing bar and the new folder in Settings. `setup audio stopped` is logged 0.4 s after `AppRestart`.
+  - A `--reuse` relaunch opens `MainScreen` with 3 rows, no wizard, and the default volume 100.
+
 **Files:** modify `app/ui/pages/settings.py` (`reset`), `app/ui/modals.py` (new `ResetModal`) and `app/core/orchestrator.py` (`AppReset` branch). Style: extend `app/ui/styles/modals/quit_modal.tcss`, or add `reset_modal.tcss` to `CSS_PATH`. Tests: `tests/integration/test_settings_view_claude.py`, `tests/integration/test_app_startup_claude.py`.
 
 **Interfaces:**
@@ -211,6 +245,16 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** a real-app run goes Settings → Reset → Cancel (nothing changes), then Reset → confirm → wizard → finish, and ends on `MainScreen` with the new import and no setup music.
 
 ### M6: Finish the pages (S8, S9, S11; D4, D5)
+
+**Status:** done on 2026-12-29 on branch `first-setup-m6`. Where it differs from the steps below:
+- `PlaybackOptions` holds the two startup switches as well as the playback controls, so Settings now has one **Playback** section in the old Playback slot, between Library and Online (the order the wizard uses). The separate "Startup behaviour" section is gone. Both widgets read `cf` when they are composed, instead of in Settings' `on_mount`. Their style is the new `components/options.tcss`, in `CSS_PATH`.
+- The gating was already done by `8df7023` ("Respect the Rich Presence and LRCLIB switches"), so `songs.py`, `song_table.py` and `app/ui/main.py` are unchanged. `songs.py` checks `cf.lrc` before `LRC.get_lyrics`. `RichPresence` starts from `cf.rich_presence` at launch, sends nothing while it is off, and the switch (now the same widget in Settings and setup) calls `set_enabled`. Last.fm has no call site in `app/`, so its switch only saves `last_fm`.
+- `play_song` still calls `rp.update` with presence off, so that turning presence on mid-song shows the song (an older test pins this). So `test_presence_is_not_updated_when_rich_presence_is_off` checks instead that a `RichPresence` built from the setting, with a fake in place of the Discord connection, never connects. The lyrics test already existed as `test_lyrics_off_sends_nothing_to_lrclib_and_says_so`, so it was not added twice. Both passed before the change.
+- A step box holding only `-` or `+`, which an integer `Input` accepts, crashed the app with `ValueError` in Settings, and would have in setup too. The boxes now skip a value that is not a whole number (`test_a_sign_alone_in_a_step_box_is_not_saved`). Out-of-range values are still saved on every keystroke, as the older Settings tests pin.
+- `/` could show a tip but never show it again after hiding it, because `_tip_displayed` meant both "shown once" and "shown now". The toggle now reads the card's `display`, and showing or hiding a tip cancels its delayed first display. `escape` is left out of the footer, since `/` already toggles.
+- The Online intro is now one short line. The old one wrapped onto a second line when the tip appeared 1.5 s after the page, which moved every switch down a row and could swallow a click.
+- The test app `SetupApp` has autospec `ap` and `rp`, since the Rich Presence switch calls `rp.set_enabled`. Tests: 8 new, 5 in `test_first_setup_claude.py`, 2 in `test_settings_view_claude.py` and 1 in `test_songs_view_claude.py`.
+- Verified with `drive.py --first-start` (run `m6-wizard`). With focus on **Next**, `/` showed the tip, `escape` hid it, and `/` showed and hid it again. The footer reads `/ Show/hide tip`. Page 4 showed the playback controls, and `remember` was turned off. On page 5 all three switches were off, and LRCLIB was turned on and off again. After the import and finish, `config.toml` had `remember = false`, `lrc = false` and `first_start = false`. A song played on `MainScreen`, the lyrics view said lyrics are off, and `tuimusic.log` had no `lrclib` line. The Settings tab showed the same controls, with no "Startup behaviour" section. In a control run (`m6-lrc-on`) that left LRCLIB on, playing a song logged `Starting new HTTPS connection (1): lrclib.net:443`.
 
 **Files:** create `app/ui/components/options.py`. Modify `app/ui/pages/settings.py`, `app/ui/first_setup.py`, `app/ui/pages/songs.py` (lyrics gate), `app/ui/components/song_table.py` and `app/ui/main.py` (presence gate), and the Last.fm call site. Tests: `tests/integration/test_first_setup_claude.py`, `tests/integration/test_settings_view_claude.py`, `tests/integration/test_songs_view_claude.py`.
 
@@ -244,6 +288,20 @@ These are inputs that no milestone's main tests cover and that a real user will 
 **Done when:** a real-app run turns LRCLIB off in the wizard, plays a song, and the log shows no LRCLIB request.
 
 ### M7: Clean up, verify end to end, record (S12–S14)
+
+**Status (cleanup part):** Steps 2 and 3 done on `first-setup-m7`. Removed from `file.py`: the `left`/`right` drive bindings, their empty actions, the `check_action` and `refresh_bindings()` call that only served them, and the unused `Iterable`, `Option` and `platform.system` imports. Removed from `SetupAudioPlayback`: `SFX_TIP`, `sfx_tip`, `SFX_NAVIGATE`, `sfx_navigate` and the write-only `_bgm_volume`. `sfx_navigate.wav` stays in `app/assets/setup/`, now unreferenced, for the owner to wire up or delete. The commented-out `on_show` and the idle spinner timer were already done in M3. `LoadingScreen` posts `AppStart` from `on_mount`, so the screen is on the stack when `AppStart`'s `pop_screen()` runs. `ExitingScreen` posts `AppExit` after one paint, not at once. Posting at once is a race: in a probe of Settings' Reset, which posts `AppReset` and then quits, `AppExit` was sent about 13 dispatches before `AppReset` reached the app (the app still handled the reset first, 10 of 10). After one paint it is sent about 80 dispatches after. M5 removes that quit. In `drive.py` runs, launch to `MainScreen` went from 2.68–2.81 s to 0.55–0.69 s, launch to the wizard from 2.64 s to 0.35 s, and `ctrl+q` to exit from 2.51–2.55 s to 0.13–0.21 s. New tests `test_startup_and_quit_have_no_fixed_wait` (both first screens) and `test_every_sound_resolves_from_any_working_directory` failed first. The suite has 363 passed, and `tests/formal` 5 passed. Real-app runs `m7-main-1` to `m7-main-3`, `m7-quit-playing` and `m7-setup` pass, including `backspace` and `escape` in the file browser. The verify skill lives in the gitignored `.claude/`, so its update is not in this commit: `drive.py` gets an `exited` step and a timed `<ready>`, and `SKILL.md` drops the 2.5 s gotcha and `screen:ExitingScreen`.
+
+**Status (integration and verification):** done on 2026-12-29 on `first-setup-m2`, after merging `first-setup-m5` (`bdfaf45`), `first-setup-m7` (`c98252f`) and `first-setup-m6` (`f9a593b`). The only conflict was the imports in `settings.py`; both sides were kept.
+- **Tests added.** `test_wizard_can_be_finished_with_keyboard_only` (step 1), and `test_reset_shows_default_choices_in_setup_and_setup_choices_in_settings`, which checks M5 and M6 together: after Reset the wizard shows the default options, and Settings then shows what setup chose. The keyboard test pauses 0.3 s between `enter` presses, because `Button` ignores `enter` during its 0.2 s active effect, as it does clicks.
+- **80×24 (Review Focus 3) found two faults,** each fixed after a failing test. The Playback page cut off its two step boxes with no way to scroll to them, and **Start scanning** sat below the screen once the tip opened. Each page body now scrolls (`VerticalScroll`, kept out of the tab order), and the stats card stays hidden until an import, since before one it showed only `?`. Tests: `test_every_control_can_be_reached_at_80x24` and `test_start_scanning_is_in_view_at_80x24_without_scrolling`.
+- **Cleanup.** Six unused imports removed from `first_setup.py`.
+- **Real app** (`drive.py`, which now also takes `--size`):
+  - `int-fresh2`: a fresh install with no `config.toml`, through all 7 pages, to `MainScreen` with 3 rows (41 steps).
+  - `int-chain2` (83 steps): import, quit on the last page, relaunch, replace with a 2-song folder, play a song, Reset then cancel (the song keeps playing), Reset then confirm, setup again with every online switch off, and finish with 3 rows and nothing playing. No LRCLIB request and no error in the log.
+  - `int-small3`: the whole wizard at 80×24, including the Keep/Replace choice.
+- **Performance,** 3,000 WAVs, eight interleaved runs each against M4 (`e8e7efc`): import median 0.41 s (M4: 0.42 s); UI loop lag median 5.5 ms (6 ms), worst per run 9–28 ms (14–24 ms). Startup to the main screen 0.52–0.57 s (2.56 s), to setup 0.29–0.37 s (2.56 s); quit 0.09–0.15 s (2.53 s). Reset purges 3,000 songs in 14–17 ms, so it can stay on the UI thread.
+- **Suite:** `pytest --cov=app` 380 passed (91% line coverage of `app`), and `tests/formal` 5 passed. The 80×24 test failed once under full-suite load before it waited for the scroll that follows focus; it passed 3 of 3 alone and in the final run.
+- **Verify skill.** Its update (`drive.py`'s `exited` step, timed `<ready>` and `--size`; `SKILL.md`; `features/first-setup.md`) is in this worktree's gitignored `.claude/skills/`. It is not copied to the main checkout, which is on another branch where setup still behaves the old way.
 
 **Files:** `app/ui/components/file.py`, `app/ui/first_setup.py`, `app/core/audio.py`, `app/ui/loading.py`, `app/ui/exiting.py`, `.claude/skills/verify-tui-music/features/first-setup.md`, `docs/KEYBOARD_SHORTCUTS.md`, `docs/CONFIGURATION.md`, `docs/INSTALLATION.md`, `docs/CHANGELOG.md`, `docs/ROADMAP.md` and `docs/DEFECT_REPORT_FIRST_SETUP.md`.
 

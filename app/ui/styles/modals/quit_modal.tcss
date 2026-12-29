@@ -7,3 +7,24 @@ QuitModal > VerticalGroup {
 #buttons {
     width: auto;
 }
+ResetModal {
+    align: center middle;
+}
+ResetModal > VerticalGroup {
+    width: 60;
+    max-width: 90%;
+    padding: 1 2;
+    border: round $error;
+    background: $surface;
+}
+#reset-title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+#reset-buttons {
+    width: auto;
+    margin-top: 1;
+}
+#reset-buttons > Button {
+    margin-right: 2;
+}

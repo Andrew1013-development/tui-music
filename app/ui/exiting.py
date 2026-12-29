@@ -1,8 +1,4 @@
-from time import sleep
-
-from textual import work
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import LoadingIndicator, Static
 
@@ -13,8 +9,7 @@ class ExitingScreen(Screen):
         yield Static("Shutting down...")
         yield LoadingIndicator()
     def on_mount(self):
-        self.run_cleanup_tasks()
-    @work(exclusive=True, thread=True)
-    def run_cleanup_tasks(self):
-        sleep(2.5)
-        self.app.call_from_thread(self.post_message, AppExit())
+        # config.toml and the database are written as they change, so there is nothing to wait for.
+        # Exit after one paint rather than at once: this screen is seen, and a message posted just
+        # before quitting gets a frame to bubble up to the app first, instead of racing AppExit.
+        self.call_after_refresh(self.post_message, AppExit())
