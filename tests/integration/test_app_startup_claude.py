@@ -1,6 +1,8 @@
+import asyncio
 import dataclasses
 import importlib
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -9,7 +11,7 @@ from textual.widgets import OptionList, TabbedContent
 
 from app.core.config import Configuration
 from app.core.models import Playlist
-from app.core.textual.messages import AppRestart, DatabaseUpdate
+from app.core.textual.messages import AppExit, AppRestart, AppStart, DatabaseUpdate
 from app.core.tracker import PlayCounted
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
@@ -35,12 +37,32 @@ def make_real_app(tmp_path, monkeypatch):
 
 
 async def wait_for_screen(app, pilot, screen_class):
-    for _ in range(60):  # the loading screen hands off after 2.5 s
+    for _ in range(60):  # 6 s, generous: building MainScreen takes under 1 s
         if isinstance(app.screen, screen_class):
             await pilot.pause()  # the screen is active before its widgets are composed
             return
         await pilot.pause(0.1)
     raise AssertionError(f"never reached {screen_class.__name__}, stuck on {type(app.screen).__name__}")
+
+
+@pytest.mark.parametrize("first_start, first_screen", [(False, MainScreen), (True, FirstSetupScreen)])
+async def test_startup_and_quit_have_no_fixed_wait(make_real_app, first_start, first_screen):
+    app = make_real_app(first_start=first_start)
+    sent = {}
+    def record(message):  # not the time to the first screen, which is mostly MainScreen building itself
+        if isinstance(message, (AppStart, AppExit)):
+            sent.setdefault(type(message), time.monotonic())
+    started = time.monotonic()
+    async with app.run_test(size=(160, 50), message_hook=record) as pilot:
+        await wait_for_screen(app, pilot, first_screen)
+        assert sent[AppStart] - started < 1.0  # the loading screen hands off as soon as it mounts
+
+        started = time.monotonic()
+        await pilot.press("ctrl+q")  # through the exiting screen
+        while app.return_code is None and time.monotonic() - started < 5:
+            await asyncio.sleep(0.01)
+        assert app.return_code == 0
+        assert sent[AppExit] - started < 1.0
 
 
 async def test_normal_start_builds_one_visible_main_screen(make_real_app, sample_song):
