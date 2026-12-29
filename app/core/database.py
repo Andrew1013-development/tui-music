@@ -149,6 +149,8 @@ class Database:
             cursor = conn.cursor()
             # find song with matching song id
             song_row = cursor.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
+            if song_row is None:
+                return None
             
             # parse artist list from artist ids
             artist_ids = []

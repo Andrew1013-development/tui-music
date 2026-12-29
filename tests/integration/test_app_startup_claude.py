@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 import importlib
 import logging
+import random
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
@@ -10,7 +11,9 @@ import pytest
 from textual.widgets import OptionList, TabbedContent
 
 from app.core.config import Configuration
+from app.core.helpers import format_time
 from app.core.models import Playlist
+from app.core.shuffle import NEVER_REPEAT, TRUE_RANDOM, Shuffler
 from app.core.textual.messages import AppExit, AppRestart, AppStart, DatabaseUpdate
 from app.core.tracker import PlayCounted
 from app.ui.first_setup import FirstSetupScreen
@@ -75,6 +78,25 @@ async def test_normal_start_builds_one_visible_main_screen(make_real_app, sample
         await app.mo.orchestrate(DatabaseUpdate("songs"))
         await pilot.pause()
         assert app.screen.query_one("#songs_view").row_count == 1  # the refresh reached the visible screen
+
+
+async def test_loop_and_logging_level_apply_at_launch(make_real_app):
+    cf = Configuration("config.toml")
+    cf.loop, cf.logging_level = True, logging.WARNING
+    app = make_real_app(first_start=False)
+    assert logging.root.level == logging.WARNING  # read with the config, before the first screen
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.ap.toggle_loop.assert_called_with(True)  # the player loops, not only the label
+        assert str(app.screen.query_one("#loop").content) == "Loop: on"
+
+
+@pytest.mark.parametrize("level", ["loud", -1.5])
+def test_a_bad_logging_level_in_config_does_not_stop_the_app(make_real_app, level):
+    Configuration("config.toml").logging_level = level  # edited by hand
+    before = logging.root.level
+    make_real_app(first_start=False)
+    assert logging.root.level == before
 
 
 async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, sample_song):
@@ -362,7 +384,7 @@ async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_
     monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
-    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None)
     song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0, plays=0, completions=0))
 
     async with app.run_test(size=(160, 50)) as pilot:
@@ -405,7 +427,7 @@ async def test_listening_time_is_saved_on_song_change_and_shown_in_statistics(ma
     monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
-    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None)
+    app.ap = SimpleNamespace(current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None)
     for title in ("A", "B"):
         app.db.add_song(dataclasses.replace(sample_song, title=title, filepath=f"{sample_song.filepath}.{title}", duration=100.0))
 
@@ -450,7 +472,7 @@ async def test_discord_presence_changes_only_on_pause_resume_loop_and_end(make_r
     monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
     app = make_real_app(first_start=False)
     app.ap = SimpleNamespace(
-        current_time=0.0, playing=False, active=False, play=lambda path: None, set_volume=lambda v: None,
+        current_time=0.0, playing=False, active=False, play=lambda path, position=0.0, paused=False: None, set_volume=lambda v: None, toggle_loop=lambda enabled: None,
         pause=lambda: setattr(app.ap, "playing", False), resume=lambda: setattr(app.ap, "playing", True),
     )
     song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0))
@@ -504,3 +526,159 @@ async def test_discord_presence_starts_only_when_the_setting_is_on(tmp_path, mon
         for h in logging.root.handlers:
             h.close()
         logging.root.handlers[:] = root_handlers
+
+
+def fake_player():
+    """Stands in for AudioPlayback: records each play(path, position, paused) and reports the state a test sets."""
+    ap = SimpleNamespace(current_time=0.0, playing=False, active=False, plays=[], set_volume=lambda v: None, toggle_loop=lambda enabled: None)
+    def play(path, position=0.0, paused=False):
+        ap.plays.append((path, position, paused))
+        ap.current_time, ap.playing, ap.active = position, not paused, True
+    ap.play = play
+    return ap
+
+
+async def quit_app(app, pilot):
+    await pilot.press("ctrl+q")  # through the exiting screen, as a user quits
+    started = time.monotonic()
+    while app.return_code is None and time.monotonic() - started < 5:
+        await asyncio.sleep(0.01)
+    assert app.return_code == 0
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_launch_brings_back_the_song_and_position_from_the_last_quit(make_real_app, sample_song, monkeypatch, resume):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, dataclasses.replace(sample_song, duration=200.0), ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=table.get_row_index(str(ids["B"])))
+        table.action_select_cursor()
+        await pilot.pause()
+        app.ap.current_time = 83.5
+        await quit_app(app, pilot)
+    saved = Configuration("config.toml")
+    assert (saved.last_song_id, saved.last_position) == (ids["B"], 83.5)
+
+    app = make_real_app(first_start=False)
+    app.cf.resume = resume
+    app.ap = fake_player()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        main = app.screen
+        assert app.ap.plays == [("/B.mp3", 83.5, not resume)]  # paused there unless resume is on
+        assert highlighted(main.query_one("#songs_view")) == str(ids["B"])  # F2 goes on from it
+        assert str(main.query_one("#song_name").content) == "B"
+        assert str(main.query_one("#song_playtime").content) == format_time(83.5)
+
+
+async def test_a_restored_song_counts_no_play_by_itself(make_real_app, sample_song, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0, plays=0, completions=0))
+    app.cf.save_session(song_id, 60.0)
+    app.cf.resume = False
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        main = app.screen
+
+        async def tick(now, position):
+            clock.now, app.ap.current_time = now, position
+            main.track_playback()
+            for worker in [w for w in app.workers if w.name == "count_event"]:
+                await worker.wait()
+
+        for now in range(0, 600, 10):  # ten minutes, paused where the last session ended
+            await tick(now, 60.0)
+        assert (app.db.get_song(song_id).plays, app.db.listened) == (0, 0.0)
+
+        app.ap.playing = True  # Space: 40 s to the end is under the 50 s a play needs
+        for second in range(0, 41, 10):
+            await tick(600 + second, 60.0 + second)
+        app.ap.playing = app.ap.active = False
+        await tick(645, 0.0)
+        assert (app.db.get_song(song_id).plays, app.db.listened) == (0, 40.0)
+
+
+async def test_with_remember_off_launch_starts_fresh_and_quit_forgets(make_real_app, sample_song):
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(sample_song)
+    app.cf.save_session(song_id, 30.0)
+    app.cf.remember = False
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert app.ap.plays == []
+        assert str(app.screen.query_one("#song_name").content) == "----"
+        await quit_app(app, pilot)
+    assert Configuration("config.toml").last_song_id == 0
+
+
+@pytest.mark.parametrize("song_id, position", [(999, 30.0), ("one", 30.0), (1, "half way"), (1, -5.0)])
+async def test_a_song_removed_since_the_last_quit_or_a_bad_session_is_not_restored(make_real_app, sample_song, song_id, position):
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    app.db.add_song(sample_song)  # id 1
+    app.cf.save_session(song_id, position)  # 999: removed since; the rest: config.toml edited by hand
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause()
+        assert app.ap.plays == [] and app.is_running
+
+
+async def test_without_shuffle_f2_and_f1_move_one_row(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    add_songs(app, sample_song, ["A", "B", "C"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        for key in ("f2", "f2", "f1"):
+            await pilot.press(key)
+            await pilot.pause()
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3", "/B.mp3", "/C.mp3", "/B.mp3"]
+
+
+async def test_with_shuffle_on_f2_picks_by_the_chosen_algorithm_and_f1_goes_back(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    titles = ["A", "B", "C", "D", "E"]
+    add_songs(app, sample_song, titles)
+    app.cf.shuffle, app.cf.shuffle_algorithm = True, NEVER_REPEAT
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        main.shuffler = MagicMock(wraps=Shuffler(random.Random(5)))
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+        for _ in range(4):
+            await pilot.press("f2")
+            await pilot.pause()
+        played = [path for path, _, _ in app.ap.plays]
+        assert sorted(played) == [f"/{t}.mp3" for t in titles]  # never repeat: each once
+        assert app.db.get_song(int(highlighted(table))).filepath == played[-1]  # the cursor follows
+        assert {c.args[1] for c in main.shuffler.next.call_args_list} == {NEVER_REPEAT}
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert app.ap.plays[-1][0] == played[-2]
+
+        app.cf.shuffle_algorithm = TRUE_RANDOM  # as Settings would: the next press uses it
+        await pilot.press("f2")
+        await pilot.pause()
+        assert main.shuffler.next.call_args.args[1] == TRUE_RANDOM

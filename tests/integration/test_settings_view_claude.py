@@ -51,6 +51,15 @@ class TestSettingsPageSwitchesAndSelects:
             switch.toggle()
             await pilot.pause()
             assert real_cf.remember is False
+    async def test_resume_is_greyed_out_while_remember_is_off(self, make_harness_app, fake_db, real_cf):
+        real_cf.remember = False  # nothing is kept, so there is nothing to resume
+        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            resume = app.query_one("#resume", Switch)
+            assert resume.disabled
+            app.query_one("#remember", Switch).toggle()
+            await pilot.pause()
+            assert not resume.disabled
     async def test_changing_shuffle_algorithm_persists_to_config(self, make_harness_app, fake_db, real_cf):
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
@@ -68,21 +77,21 @@ class TestSettingsPageSwitchesAndSelects:
             await pilot.pause()
             assert real_cf.theme == "tokyo-night"
             assert app.theme == "tokyo-night"  # live preview
-    async def test_logging_level_select_does_not_persist_the_change(self, make_harness_app, fake_db, real_cf):
-        # Real, confirmed bug: on_select_changed()'s match statement has
-        # no `case "logging_level":` at all -- the other four Selects
-        # (library_update, shuffle_algorithm, theme) all have one.
-        # Changing this dropdown updates its own displayed value but
-        # never reaches app.cf, confirmed directly against the running
-        # widget rather than by reading the source.
+    async def test_logging_level_select_saves_and_applies_at_once(self, make_harness_app, fake_db, real_cf):
         real_cf.logging_level = logging.INFO
         app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
         async with app.run_test() as pilot:
             select = app.query_one("#logging_level", Select)
-            select.value = logging.DEBUG
+            select.value = logging.WARNING
             await pilot.pause()
-            assert select.value == logging.DEBUG  # the widget itself did change
-            assert real_cf.logging_level == logging.INFO  # but nothing was persisted
+            assert Configuration(real_cf.config_path).logging_level == logging.WARNING
+            assert logging.root.level == logging.WARNING  # tuimusic.log follows straight away
+    async def test_settings_hides_the_controls_no_feature_reads(self, make_harness_app, fake_db, real_cf):
+        # library.update and online.last_fm stay in config.toml, but nothing reads them yet
+        app = make_harness_app(SettingsPage(), db=fake_db, cf=real_cf)
+        async with app.run_test() as pilot:
+            assert not app.query("#library_update")
+            assert not app.query("#last_fm")
 
 
 class TestSettingsPageInputHandling:
@@ -147,10 +156,9 @@ class TestSettingsPageSharedOptions:
             playback.query_one("#resume", Switch).toggle()
             playback.query_one("#playback_interval", Input).value = "15"
             online.query_one("#lrc", Switch).toggle()
-            online.query_one("#last_fm", Switch).toggle()
             await pilot.pause()
             saved = Configuration(real_cf.config_path)
-            assert (saved.resume, saved.playback_interval, saved.lrc, saved.last_fm) == (False, 15, True, True)
+            assert (saved.resume, saved.playback_interval, saved.lrc) == (False, 15, True)
     async def test_a_sign_alone_in_a_step_box_is_not_saved(self, make_harness_app, fake_db, real_cf):
         # the integer box accepts "-" and "+" on their own; int() of either used to crash the app
         real_cf.volume_interval = 5

@@ -43,6 +43,9 @@ class MessageOrchestrator:
             else:
                 self.app.push_screen("main")
         if isinstance(message, AppExit):
+            main = self.app.get_screen("main")
+            if main.is_mounted: # not from first setup, which never showed it
+                main.save_session()
             self.app.exit()
         if isinstance(message, AppRestart): # setup finished: replace the wizard with the app, built now so it loads the import
             self.app.cf.first_start = False

@@ -51,6 +51,8 @@ class TestSong:
         assert fetched.duration == sample_song.duration
         assert fetched.filepath == sample_song.filepath
         assert fetched.plays == sample_song.plays
+    def test_get_song_of_a_missing_id_is_none(self, db):
+        assert db.get_song(999) is None  # e.g. the last session's song, removed since
     def test_get_all_songs_sorted_by_title(self, db, tmp_path):
         db.add_song(make_song(tmp_path, "b.mp3", title="Bravo"))
         db.add_song(make_song(tmp_path, "a.mp3", title="Alpha"))

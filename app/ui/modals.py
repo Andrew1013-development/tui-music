@@ -9,6 +9,7 @@ from textual.coordinate import Coordinate
 
 from ..core.database import DuplicatePlaylistError
 from ..core.models import Song, Playlist
+from ..core.textual.messages import AppExit
 from ..core.helpers import format_time
 
 class QuitModal(ModalScreen):
@@ -20,7 +21,7 @@ class QuitModal(ModalScreen):
                 yield Button("No", variant="primary", id="no_button")
     @on(Button.Pressed, "#yes_button")
     def quit_modal(self):
-        self.app.exit()
+        self.post_message(AppExit()) # the orchestrator saves the session first
     @on(Button.Pressed, "#no_button")
     def dismiss_modal(self):
         self.app.pop_screen()

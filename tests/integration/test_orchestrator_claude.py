@@ -196,6 +196,22 @@ class TestAppExitDispatch:
         app, mo = orchestrator
         await mo.orchestrate(AppExit())
         assert app.exit.call_count == 1
+    async def test_the_session_is_saved_before_exit(self, orchestrator):
+        app, mo = orchestrator
+        main = app.get_screen("main")
+        main.is_mounted = True
+        order = []
+        main.save_session.side_effect = lambda: order.append("save_session")
+        app.exit.side_effect = lambda *a, **k: order.append("exit")
+        await mo.orchestrate(AppExit())
+        assert order == ["save_session", "exit"]
+    async def test_quitting_first_setup_saves_no_session(self, orchestrator):
+        app, mo = orchestrator
+        main = app.get_screen("main")
+        main.is_mounted = False  # MainScreen was never shown
+        await mo.orchestrate(AppExit())
+        assert not main.save_session.called
+        assert app.exit.call_count == 1
 
 
 class TestAppRestartDispatch:
