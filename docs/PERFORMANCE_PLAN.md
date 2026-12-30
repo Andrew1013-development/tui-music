@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **done** (2026-12-30), the owner's check in the real terminal (0.2) included. Left: merging the `performance-plan` branch. Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **done** (2026-12-30), the owner's check in the real terminal (0.2) included, and merged into `main` the same day. Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -101,7 +101,7 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
     - Song list: drawing every row on screen again took 12–13 ms a frame (p50). Drawn rows are now kept and reused: 7–9 ms.
     - While playing: the time label laid out the whole screen every second, 6–33 ms each time. A time of the same length no longer does.
     - The first Albums visit froze with a full collection, 67–79 ms. A build that only adds widgets now walks just the new objects: 26–27 ms.
-    - Left as they are: each tab switch lays out the screen, 20–35 ms on a later visit and up to 70 ms on the first visit to Settings or Albums. Both versions also had a few 75–115 ms gaps that no frame (21 ms at most) or collection (13 ms at most) explains; this machine was busy with other programs.
+    - Left at the time: each tab switch laid out the screen, 20–35 ms on a later visit and up to 70 ms on the first visit to Settings or Albums. Fixed later in `d8a65e5`: the footer rebuilds only when its keys change, and each tab but Albums is laid out once at startup, so most switches pause under 50 ms. Both versions also had a few 75–115 ms gaps that no frame (21 ms at most) or collection (13 ms at most) explains; this machine was busy with other programs.
   - Checked again 2026-12-30 on `d0676e7`, by the owner in Windows Terminal: smooth.
 - 0.3 Targets at 10,000 songs: worst scrolling stall under 50 ms; no frames to the terminal while nothing changes, beyond one per second for the clock; a search keystroke under 150 ms; clearing the search under 300 ms.
 
@@ -171,7 +171,7 @@ DataTable keeps every row and its cells as objects, and it rebuilds them to filt
 - Done 2026-12-30, except 0.2. On `f490cea` the full suite (639) and `tests/formal` (5) pass. The baseline `358e1cc` and the final code ran alternately, 3 runs each, for the last two rows of the table below. `docs/ROADMAP.md` and `docs/CHANGELOG.md` are updated. A read-through review of the whole branch found:
   - a stale comment on `SEARCH_DELAY`, fixed
   - one cost left as it is: each freeze runs a full collection on the main thread, 40–48 ms once after startup, after an import and when the Albums tab is built
-  - one older issue, deferred: selecting a song removed from the library since the list last refreshed calls `play_song(None)`, as the DataTable did
+  - one older issue, deferred, then fixed in `57ea5ad`: selecting a song removed from the library since the list last refreshed called `play_song(None)`, as the DataTable did
 - The owner's check (0.2) found three things, fixed in `d0676e7`; checked again the same day: smooth.
 
 ## Results
