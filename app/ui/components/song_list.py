@@ -276,7 +276,7 @@ class SongList(SongPlayer, ScrollView, can_focus=True):
 
     def _select(self):
         if self._listed:
-            self.play_song(self.app.db.get_song(self._listed[self._cursor_row].id))
+            self.play_song_id(self._listed[self._cursor_row].id)
     def action_select_cursor(self):
         self._hide_hover()
         self._select()

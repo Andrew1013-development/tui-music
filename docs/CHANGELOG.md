@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Playing a song whose file is missing no longer crashes.
+- Playing a song, or opening its Properties, after an Update removed it but before the list caught up says the song is no longer in the library, instead of crashing.
 - The Albums tab shows every album whole, five to a row, and scrolls. With many albums the rows shared the page's height, so each album got one line or none. Long names end in "…", so the artist and year still show.
 - A lyrics request to LRCLIB gives up after 5 seconds to connect or 10 to answer, instead of waiting forever on a server that stops responding. The lyrics view then says no lyrics were found.
 - The Discord Rich Presence and LRCLIB switches in Settings are respected. With them off, nothing connects to Discord and nothing is sent to lrclib.net. Turning Rich Presence on or off takes effect at once; the lyrics switch applies from the next song.

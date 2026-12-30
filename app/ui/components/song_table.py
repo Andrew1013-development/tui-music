@@ -5,8 +5,19 @@ from textual.widgets import DataTable
 
 from ...core.models import Song
 
+REMOVED = "This song is no longer in the library."
+
 class SongPlayer:
     """Plays a song picked in a list of songs: the album and playlist tables, and the songs tab's list."""
+
+    def play_song_id(self, song_id: int):
+        """Play a listed song as the library has it now. A list can lag the library: an Update removes songs in a
+        thread, and the list catches up when the removal's DatabaseUpdate arrives."""
+        song = self.app.db.get_song(int(song_id))
+        if song is None:
+            self.notify(REMOVED, title="Library", severity="warning")
+            return
+        self.play_song(song)
 
     def play_song(self, song: Song, position: float = 0.0, paused: bool = False):
         """Play song from position seconds (a restored session), paused there if paused. Starting a song counts nothing."""
@@ -34,7 +45,7 @@ class SongTable(SongPlayer, DataTable):
     """A table with one row per song, keyed by song id, and a column keyed "Plays"."""
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        self.play_song(self.app.db.get_song(event.row_key.value))
+        self.play_song_id(event.row_key.value)
     @contextmanager
     def keep_cursor(self):
         """Rebuild the rows inside this block; the cursor returns to its song if that song is still listed."""

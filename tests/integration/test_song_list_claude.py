@@ -204,6 +204,34 @@ class TestSongListMouse:
                 await pilot.pause()
                 assert view.cursor_row == 2
                 assert fake_ap.play.call_count == 1
+    async def test_a_song_removed_since_the_list_was_drawn_says_so_instead_of_playing(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        # an Update removes songs in a thread, and the list catches up only when its refresh arrives
+        fake_db.get_all_songs.return_value = [make_song(i, title=f"Song {i}") for i in range(1, 4)]
+        fake_db.get_song.return_value = None  # gone from the library
+        app = make_harness_app(SongsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+        async with app.run_test(size=(160, 30)) as pilot:
+            view = app.query_one(SongsView)
+            view.focus()
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not fake_ap.play.called
+            assert [n.message for n in app._notifications] == ["This song is no longer in the library."]
+    async def test_the_properties_of_a_removed_song_say_so_instead_of_opening(self, make_harness_app, fake_db):
+        from app.ui.modals import PropertiesModal
+        fake_db.get_all_songs.return_value = [make_song(1)]
+        fake_db.get_song.return_value = None
+        app = make_harness_app(SongsPage(), db=fake_db)
+        async with app.run_test(size=(160, 30)) as pilot:
+            view = app.query_one(SongsView)
+            view.focus()
+            await pilot.pause()
+            await pilot.press("m")
+            await pilot.pause()
+            await pilot.press("enter")  # Properties, the first option
+            await pilot.pause()
+            assert not any(isinstance(screen, PropertiesModal) for screen in app.screen_stack)
+            assert [n.message for n in app._notifications] == ["This song is no longer in the library."]
     async def test_hovering_highlights_a_row_until_a_key_moves_the_cursor(self, make_harness_app, fake_db):
         app = song_list(fake_db, [make_song(i, title=f"Song {i}") for i in range(1, 6)], make_harness_app)
         async with app.run_test(size=(160, 30)) as pilot:

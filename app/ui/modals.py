@@ -11,6 +11,7 @@ from ..core.database import DuplicatePlaylistError
 from ..core.models import Song, Playlist
 from ..core.textual.messages import AppExit
 from ..core.helpers import format_time
+from .components.song_table import REMOVED
 
 class QuitModal(ModalScreen):
     def compose(self) -> ComposeResult:
@@ -211,7 +212,10 @@ class ContextMenu(Screen):
         match str(event.option.prompt):
             case "Properties":
                 song = self.app.db.get_song(self.song_id)
-                self.app.push_screen(PropertiesModal(song))
+                if song is None: # removed since the list was drawn
+                    self.app.notify(REMOVED, title="Library", severity="warning")
+                else:
+                    self.app.push_screen(PropertiesModal(song))
             case "Add to playlist":
                 self.app.push_screen(PlaylistSelectionModal(self.song_id))
             case "Add to queue":

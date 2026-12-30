@@ -278,6 +278,24 @@ class TestAlbumsDetails:
             table.action_select_cursor()  # should not raise
             await pilot.pause()
             assert app.screen.ui_timer.resume_calls == 1
+    async def test_a_removed_song_says_so_instead_of_playing(self, make_harness_app, fake_db, fake_ap, fake_rp):
+        album = Album(id=1, name="Album", artist="Artist", year=2020, tracks=1, duration=100.0)
+        fake_db.get_all_albums.return_value = [album]
+        fake_db.get_album.return_value = album
+        fake_db.get_songs_from_album.return_value = [make_song(1)]
+        fake_db.get_song.return_value = None  # removed since the album was opened
+
+        app = make_harness_app(AlbumsPage(), db=fake_db, ap=fake_ap, rp=fake_rp)
+        async with app.run_test() as pilot:
+            app.query_one(AlbumsWidget).action_select()
+            await pilot.pause()
+            table = app.query_one("#album_songs", DataTable)
+            table.move_cursor(row=0)
+            await pilot.pause()
+            table.action_select_cursor()
+            await pilot.pause()
+            assert not fake_ap.play.called
+            assert [n.message for n in app._notifications] == ["This song is no longer in the library."]
     async def test_return_action_switches_back_to_grid(self, make_harness_app, fake_db):
         album = Album(id=1, name="Album", artist="Artist", year=2020, tracks=0, duration=0.0)
         fake_db.get_all_albums.return_value = [album]

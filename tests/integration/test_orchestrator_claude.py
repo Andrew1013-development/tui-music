@@ -149,6 +149,15 @@ class TestDatabaseUpdateDispatch:
             table.update_song.assert_called_once_with(app.db.get_song.return_value)
         assert not app.db.get_all_songs.called
         assert app.widgets == {}
+    async def test_a_song_removed_before_its_update_arrives_leaves_the_tables_alone(self, orchestrator):
+        # a play is counted, then an Update in another thread removes the song before the main thread reads it back
+        app, mo = orchestrator
+        tables = [MagicMock(), MagicMock()]
+        app.get_screen("main").query.return_value = tables
+        app.db.get_song.return_value = None
+        await mo.orchestrate(DatabaseUpdate("songs", song_id=7))
+        for table in tables:
+            assert not table.update_song.called  # the removal's own refresh drops the row
     async def test_unrecognized_target_is_a_silent_no_op(self, orchestrator):
         # The match statement in orchestrate() has no `case _:`. Confirmed
         # by running it: an unknown target neither touches any widget nor
