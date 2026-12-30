@@ -20,7 +20,7 @@ TUIMusic keeps its settings in `config.toml`, in the folder it runs from (see [I
 | `online` | `rich_presence` | `false` | Show the current song on your Discord profile. Off means nothing connects to Discord. |
 | `online` | `lrc` | `false` | Download lyrics from lrclib.net. Off means nothing is sent there. Applies from the next song. |
 | `online` | `last_fm` | `false` | Not offered and not used yet: there is no last.fm feature. |
-| `debug` | `logging_level` | `20` | Log level for `tuimusic.log` (Python levels: `10` debug, `20` info, `30` warning, `40` error, `50` critical). Applied at launch, once `config.toml` is read, and at once when changed in Settings. A value that is not a level is ignored. |
+| `debug` | `logging_level` | `20` | Log level for `tuimusic.log` (Python levels: `10` debug, `20` info, `30` warning, `40` error, `50` critical). Applied at launch, once `config.toml` is read, and at once when changed in Settings. A value that is not a level means `20` (info), with a warning in the log. |
 | `appearance` | `color_scheme` | `0` | `0` dark, `1` light. |
 | `appearance` | `theme` | `textual-dark` | The Textual theme. An unknown name is ignored at startup. |
 | `build` | `version`, `revision`, `number`, `flag` | | The version shown on the About page. Do not edit. |

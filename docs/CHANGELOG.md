@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First setup asks what to do when the library already has songs: keep them and add new files (the default), or replace them with the chosen folder.
 - The setup scanning page shows how many songs, albums and artists were imported.
 - Documentation: `INSTALLATION.md`, `CONFIGURATION.md` and `KEYBOARD_SHORTCUTS.md`.
+- Shuffle works. With `F4` on, `F2` picks the next song from the listed songs by the algorithm chosen in Settings: Balanced (each artist's songs spread evenly), True Random or Never repeat. `F1` steps back through what played.
+- A song that plays to its end starts the next one, as `F2` does. With shuffle off, playback stops after the last song; with loop on, the song repeats.
+- TUIMusic can open on the song and position you quit on (Remember) and carry on playing it (Resume).
 
 ### Changed
 - A play counts once you have listened to half a song or 4 minutes of it, whichever comes first, instead of when you select it. Songs of 30 seconds or less count when they finish. Completions are counted too.
@@ -25,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Setup counts the music folder when you reach the scanning page, in the background, instead of walking `~/Music` as soon as setup opens.
 - Setup's tips describe TUIMusic. `/` shows or hides them wherever focus is, except in a text box, where it types a slash. `escape` hides them.
 - Settings has one Playback section, with the startup choices in it.
+- Loop is applied to the player when TUIMusic starts, not only shown.
+- The logging level chosen in Settings applies to `tuimusic.log` at once and at every launch.
 - Large libraries stay responsive. The song list draws only the rows on screen, so scrolling and searching 10,000 songs take about as long as 2,000.
 - The search runs once you stop typing for 150 ms, in the background, so typing no longer freezes the screen.
 - While a song plays, the screen is redrawn only when the time or the progress bar moves: about 4 times a second instead of 60.
@@ -34,7 +39,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Scrolling the song list reuses the rows it has already drawn, and the playing time no longer makes the whole screen lay out again every second, so scrolling is smoother, most of all while a song plays.
 - `tuimusic.log` is written at INFO unless you choose another level, and no longer records every lyric line or, at DEBUG, every web request's connection.
 
+### Removed
+- Setup and Settings no longer offer the last.fm switch or the library update at startup, which did nothing yet. Their `config.toml` keys stay.
+
 ### Fixed
+- Playing a song whose file is missing no longer crashes.
 - The Albums tab shows every album whole, five to a row, and scrolls. With many albums the rows shared the page's height, so each album got one line or none. Long names end in "…", so the artist and year still show.
 - A lyrics request to LRCLIB gives up after 5 seconds to connect or 10 to answer, instead of waiting forever on a server that stops responding. The lyrics view then says no lyrics were found.
 - The Discord Rich Presence and LRCLIB switches in Settings are respected. With them off, nothing connects to Discord and nothing is sent to lrclib.net. Turning Rich Presence on or off takes effect at once; the lyrics switch applies from the next song.

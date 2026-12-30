@@ -13,6 +13,7 @@ textual serve --dev main.py               # serve it in a browser (scripts/run_w
 pytest --cov=app                          # full suite, as CI runs it (scripts/run_tests.*)
 python -m pytest tests/integration/test_database_claude.py::TestPlaylist -q -p no:cacheprovider
 python -m pytest tests/formal -q -p no:cacheprovider   # Hypothesis library-sync property check
+python scripts/bench_song_list.py --songs 5000          # song-list and playback benchmark, in a temp folder
 ```
 
 `pytest.ini` sets `asyncio_mode = auto`, `testpaths = tests` and `pythonpath = .`, so async tests need no marker and run from the repo root.
@@ -36,7 +37,7 @@ Localization uses Babel: `scripts/run_l10n.* <lang>` extracts strings into `loca
 
 **Play counting.** `app/core/tracker.py` holds `PlayTracker`, a pure state machine with no Textual or audio imports. `MainScreen` drives it from its own `set_interval` (separate from `ui_timer`, which pauses during seeks). It follows the last.fm rule: a play counts after `min(duration/2, 240 s)` of wall-clock listening, and tracks of 30 s or less count at completion. Selecting a song does not count a play.
 
-**UI.** `app/ui/main.py` (`MainScreen`: tabbed pages plus `PlaybackInfo`), `app/ui/pages/*` (one file per tab), `app/ui/modals.py` and `app/ui/components/`. The album and playlist tables share `SongTable` (`components/song_table.py`, a DataTable), which keeps the cursor across refreshes. The songs tab's list is `SongList` (`components/song_list.py`), which draws only the rows on screen straight from a list of songs, in DataTable's look and keys. Both play through `SongPlayer.play_song`. Styles are `.tcss` files under `app/ui/styles/`. Every new one must be added to `TUIMusic.CSS_PATH`.
+**UI.** `app/ui/main.py` (`MainScreen`: tabbed pages plus `PlaybackInfo`), `app/ui/pages/*` (one file per tab), `app/ui/modals.py` and `app/ui/components/`. The album and playlist tables share `SongTable` (`components/song_table.py`, a DataTable), which keeps the cursor across refreshes. The songs tab's list is `SongList` (`components/song_list.py`), which draws only the rows on screen straight from a list of songs, in DataTable's look and keys. Both play through `SongPlayer.play_song`. Styles are `.tcss` files under `app/ui/styles/`. Every new one must be added to `TUIMusic.CSS_PATH`. A build that adds hundreds of widgets calls `self.screen.settle()`: once building goes quiet, `MainScreen` freezes long-lived objects out of the garbage collector's walk (`freeze_long_lived` in `app/core/helpers.py`).
 
 **Online integrations** (`app/core/online/`): Last.fm, ListenBrainz, MusicBrainz, LRCLIB lyrics and Discord presence. Each is gated by a `cf` flag.
 
@@ -50,7 +51,7 @@ Localization uses Babel: `scripts/run_l10n.* <lang>` extracts strings into `loca
 
 ## Current work
 
-`PLAN.md` drives this work, one commit per phase, each verified before the next. Phases 0–6 are done; Phase 7 (verify and record) is left. Read `PLAN.md` before changing the data layer or write paths. Defect write-ups are in `docs/DEFECT_REPORT*.md`.
+`PLAN.md` (the data layer) and `docs/PERFORMANCE_PLAN.md` (large libraries) are done. Read `PLAN.md` before changing the data layer or write paths, and `docs/PERFORMANCE_PLAN.md` before changing the song list, the playback bar or the garbage-collector freeze. Defect write-ups are in `docs/DEFECT_REPORT*.md`.
 
 ## Versioning
 

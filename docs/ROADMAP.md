@@ -1,6 +1,6 @@
 # Roadmap
 
-Last audited on 2026-12-29 (build 387) against the `library-controller` branch. Each open item says what is left. Effort is in focused dev-days, tests included.
+Last audited on 2026-12-29 (build 387) against the `library-controller` branch, and brought up to date on 2026-12-30 (build 388) when the performance work reached `main`. Each open item says what is left. Effort is in focused dev-days, tests included.
 
 Status: `[x]` done · `[~]` partly done · `[ ]` not started
 
@@ -15,19 +15,19 @@ Revision 10 (work-in-progress):
     - [ ] ListenBrainz (scrobbling). Stub only. Needs a user token and a submit call, reusing the last.fm queue. 1–1.5.
     - [ ] MusicBrainz (metadata). Stub only. Decide what it fetches (tags, AcoustID, cover art) before building it. Plan, then 3–5.
 - [ ] Now Playing screen. Depends on queues. 2–3.
-- [ ] Queues. `PlaybackQueue` is a stub and "Add to queue" does nothing. F1, F2 and a song that ends move through the Songs tab only, even when the song came from an album or a playlist. Shuffle, Now Playing and resume all depend on this, so build it first. 4–6.
+- [ ] Queues. `PlaybackQueue` is a stub and "Add to queue" does nothing. F1, F2, shuffle and a song that ends move through the Songs tab only, even when the song came from an album or a playlist. Now Playing depends on this, so build it first. 4–6.
 
 Revision 11:
-- [~] (UI) Loading screen. Waits 2.5 s and does nothing else. Run startup work here: migrations, config checks, and the `library_update` setting. 1–2.
+- [~] (UI) Loading screen. It moves on at once, but does no work yet. Run startup work here: migrations, config checks, and the `library_update` setting. 1–2.
 - [ ] Search on albums, artists. The Artists page is a placeholder and the Genres tab is disabled, so the Artists page comes first. 3–4.5.
-- [ ] Shuffling algorithms. F4 changes `cf.shuffle`, but nothing reads it. `app/core/shuffle.py` holds empty stubs. 1–2.
+- [x] Shuffling algorithms. Balanced, True Random and Never repeat (`app/core/shuffle.py`). `F2` and a song that ends pick by them, and `F1` steps back. Done on 2026-12-30.
 - [ ] Playlist export to M3U (consider import too). 0.5–1.5.
 - [ ] Configuration export. 0.5–1.
 
 Revision 12:
 - [x] ~~(Database) Migration to SQLAlchemy + Alembic~~. Replaced by the stdlib migrations in `PLAN.md`. The owner ruled out an ORM on 2026-12-19.
 - [~] (Database) Proper support for async operations / threaded workers. Import, update and play counting run in thread workers, and `LibraryController` is safe on any thread. Left: close connections (`DEFECT_REPORT.md` A10), and consider WAL mode and a busy timeout. 0.5–1.
-- [~] (UI) Modals. Properties, create and edit playlist, add to playlist, context menu and quit exist. Left: confirm before reset, delete a playlist, remove a song from a playlist. 2–3.
+- [~] (UI) Modals. Properties, create and edit playlist, add to playlist, context menu and quit exist. Reset asks for confirmation. Left: delete a playlist, remove a song from a playlist. 2–3.
 - [ ] (UI) Design language. Plan, then apply. 4–7.
 
 Revision 13:
@@ -35,7 +35,7 @@ Revision 13:
 
 Revision 14:
 - [x] (UI) First setup section. Milestones M1–M7 of `FIRST_SETUP_PLAN.md` are done (2026-12-29), S1 and S2 included. Data files still live in the folder TUIMusic is started from (D1, documented in `INSTALLATION.md`). 4–7.
-- [~] Unit testing. 305 tests across unit, integration and a Hypothesis suite, run in CI on Ubuntu and Windows. Left: `presence`, `lrc` and `audio`. 1–2.
+- [x] Unit testing. 645 tests across unit, integration and a Hypothesis suite, `presence`, `lrc` and `audio` included, run in CI on Ubuntu and Windows.
 - [ ] Songs download (yt-dlp + Spotify API). Plan first. Downloading carries legal and terms-of-service risk, and Spotify's API supplies no audio. Consider leaving it out of 1.0, or only importing a URL the user gives. 5–10.
 
 Revision 15:
@@ -63,13 +63,13 @@ Release:
 - [x] `.github/workflows/formal.yml` now runs only `tests/formal`, and its setup step is labelled "Python 3.14".
 - [x] The About page now reads library and Python versions at runtime, so they can't go stale.
 - [x] Statistics shows the real listening time. It is tracked per song from migration 0003 on; listening from before it is not known.
-- [ ] `CHANGELOG.md` has no entries.
+- [x] `CHANGELOG.md` lists the unreleased changes.
 - [ ] `pylast` and `watchfiles` are required but not used yet.
-- [x] Large libraries scroll with stalls and searches take seconds: garbage-collector pauses, a 60 Hz playback-bar repaint, full table rebuilds and an Albums grid mounted at startup. Fixed on 2026-12-30 in the `performance-plan` branch, Phases 0–7 of `docs/PERFORMANCE_PLAN.md`, the virtual song list included. Every target there is met at 10,000 songs (benchmark: `scripts/bench_song_list.py`). The owner checked it in Windows Terminal with their own library (0.2): smooth, once `d0676e7` fixed the Albums grid and two scrolling costs. Left: merge.
+- [x] Large libraries scroll with stalls and searches take seconds: garbage-collector pauses, a 60 Hz playback-bar repaint, full table rebuilds and an Albums grid mounted at startup. Fixed on 2026-12-30 in the `performance-plan` branch, Phases 0–7 of `docs/PERFORMANCE_PLAN.md`, the virtual song list included. Every target there is met at 10,000 songs (benchmark: `scripts/bench_song_list.py`). The owner checked it in Windows Terminal with their own library (0.2): smooth, once `d0676e7` fixed the Albums grid and two scrolling costs. Merged into `main` on 2026-12-30.
 
 ### Proposed changes to the order (owner to decide)
 These are suggestions from the 2026-12-29 audit. Nothing has been moved yet.
-- Build queues first in Revision 10, because shuffle, Now Playing, auto-advance and resume depend on them.
+- Build queues first in Revision 10, because Now Playing depends on them, and shuffle, auto-advance and resume cover only the Songs tab until then.
 - Move MusicBrainz to Revision 13, next to the metadata editor.
 - [x] Pull first-setup fixes S1, S2 and S5 into Revision 10 (done in `first-setup-m2`).
 - Decide the audio backend during Revision 12, before Revision 15 needs it.
@@ -98,7 +98,7 @@ The ranges are widest for Revisions 12, 15 and 17. Three decisions are still ope
 - Favorites, love and ratings, optionally synced to last.fm (kew, Dopamine, MusicBee).
 - Year-in-review listening stats (Spotify Wrapped, Apple Music Replay, last.fm).
 - Local `.lrc` sidecar and embedded lyrics before going online (rmpc, kew).
-- Auto-resume of the last queue and position (kew, Musicolet). The `resume` setting exists but nothing uses it.
+- Auto-resume of the last queue (kew, Musicolet). The last song and position already come back (`remember`, `resume`); a queue needs queues first.
 - Multiple queues (Musicolet).
 - Run a user script on song change (cmus, ncmpcpp, rmpc).
 - Remote control from another terminal or a daemon (cmus, MPD with rmpc or ncmpcpp, termusic, musikcube).
