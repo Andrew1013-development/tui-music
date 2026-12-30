@@ -23,8 +23,8 @@ def make_song(song_id, **overrides):
 
 
 def row_song_ids(view: SongsView) -> list[str]:
-    """Read back the DataTable's current row order by song id (the row key)."""
-    return [view.coordinate_to_cell_key((r, 0)).row_key.value for r in range(view.row_count)]
+    """The listed song ids (as strings, like DataTable's row keys were), in row order."""
+    return sorted(view.rows, key=view.rows.__getitem__)
 
 
 async def search(app, pilot, view: SongsView, query: str):
@@ -110,19 +110,17 @@ class TestSongsViewSearch:
 
     async def test_results_of_an_older_search_are_never_shown(self, make_harness_app, fake_db):
         # thread workers can't be stopped: an older search may finish after a newer one started
-        from textual.content import Content
         songs = [make_song(1, title="Alpha"), make_song(2, title="Beta")]
         fake_db.get_all_songs.return_value = songs
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
         async with app.run_test() as pilot:
             view = app.query_one(SongsView)
             await search(app, pilot, view, "Beta")
-            view.show_rows("Alpha", view.songs, [(songs[0], Content("Alpha"), Content("Test Artist"), Content("Test Album"))])
+            view.show_rows("Alpha", view.songs, [songs[0]])
             assert row_song_ids(view) == ["2"]
             assert view.shown_query == "Beta"
     async def test_clearing_the_search_shows_play_counts_updated_meanwhile(self, make_harness_app, fake_db):
         import dataclasses
-        from textual.coordinate import Coordinate
         songs = [make_song(1, title="Alpha", plays=1), make_song(2, title="Beta")]
         fake_db.get_all_songs.return_value = songs
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
@@ -135,7 +133,6 @@ class TestSongsViewSearch:
 
     async def test_results_scored_before_a_refresh_are_never_shown(self, make_harness_app, fake_db):
         # the refresh starts its own search for the same query; the old one may finish after it
-        from textual.content import Content
         old = [make_song(1, title="Alpha"), make_song(2, title="Alpha two")]
         fake_db.get_all_songs.return_value = old
         app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
@@ -145,7 +142,7 @@ class TestSongsViewSearch:
             view.songs = [make_song(1, title="Alpha")]  # song 2 was removed
             await app.workers.wait_for_complete()
             await pilot.pause()
-            view.show_rows("Alpha", old, [(old[1], Content("Alpha two"), Content(""), Content(""))])
+            view.show_rows("Alpha", old, [old[1]])
             assert row_song_ids(view) == ["1"]
     async def test_listed_songs_skips_rows_whose_song_a_refresh_removed(self, make_harness_app, fake_db):
         # between a refresh and its search's results the rows still show the old songs; shuffle reads them
@@ -180,33 +177,6 @@ class TestSongsSearchBox:
             assert row_song_ids(view) == ["1"]
 
 
-class TestSongTableMeasuring:
-    # DataTable measures each new row's cells to size auto-width columns, and every measurement asks the OS for the
-    # terminal's size: most of the time it took to show 10,000 rows
-    async def test_rows_of_a_table_with_fixed_column_widths_are_not_measured(self, make_harness_app, fake_db, monkeypatch):
-        import textual.widgets._data_table as data_table
-        measured = []
-        measure = data_table.measure
-        monkeypatch.setattr(data_table, "measure", lambda *args, **kwargs: (measured.append(1), measure(*args, **kwargs))[1])
-        fake_db.get_all_songs.return_value = [make_song(i, title=f"Song {i}") for i in range(1, 51)]
-        app = make_harness_app(SongsView(id="songs_view"), db=fake_db, include_playback_info=False)
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            view = app.query_one(SongsView)
-            assert view.row_count == 50
-            assert len(measured) == len(SongsView.HEADERS)  # each column's label, once; no cells
-            assert view.virtual_size.height == 51  # the rows and the header
-    async def test_an_auto_width_column_still_grows_to_fit(self, make_harness_app, fake_db):
-        from app.ui.components.song_table import SongTable
-        app = make_harness_app(SongTable(id="table"), db=fake_db, include_playback_info=False)
-        async with app.run_test() as pilot:
-            table = app.query_one(SongTable)
-            table.add_column("Title", key="Title")
-            table.add_row("A title much longer than its column label", key="1")
-            await pilot.pause()
-            assert table.columns["Title"].get_render_width(table) >= len("A title much longer than its column label")
-
-
 class TestSongsViewRowSelection:
     async def test_selecting_a_row_plays_the_file_and_updates_playback_info(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1, title="Now Playing", filepath="/music/now-playing.mp3")
@@ -233,7 +203,6 @@ class TestSongsViewRowSelection:
                 playback_info = app.screen.query_one(PlaybackInfo)
                 assert playback_info.query_one("#song_name").content == "Now Playing"
     async def test_selecting_a_row_does_not_count_a_play(self, make_harness_app, fake_db, fake_ap, fake_rp):
-        from textual.coordinate import Coordinate
         song = make_song(1, plays=7)
         fake_db.get_all_songs.return_value = [song]
         fake_db.get_song.return_value = song
@@ -249,7 +218,7 @@ class TestSongsViewRowSelection:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
-                assert view.get_cell_at(Coordinate(0, 4)) == 7
+                assert view.get_cell("1", "Plays") == 7
                 assert not app.library.record_play.called and not fake_db.update_song.called
     async def test_miniaudio_error_is_caught_and_notified_not_raised(self, make_harness_app, fake_db, fake_ap, fake_rp):
         song = make_song(1)

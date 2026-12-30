@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–4 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–5 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -138,6 +138,15 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
 
 DataTable keeps every row and its cells as objects, and it rebuilds them to filter. A song list that uses Textual's line API (a `ScrollView` whose `render_line` draws row *y* straight from a `list[Song]`) holds only the list. Filtering becomes reassigning a list, a refresh becomes replacing it, and the work per frame depends on the rows on screen, not the size of the library. The cost is re-implementing what `SongTable` gets from DataTable: the cursor, keeping the cursor across refreshes, column widths, the fixed first column, mouse selection and `update_song`. The album and playlist tables stay on DataTable. Only take this on if Phases 1–4 miss the targets in 0.3.
 
+- Taken on: after Phase 4, two targets were still missed at 10,000 songs (typing stalled 167 ms, clearing took 396 ms).
+- Done 2026-12-30. `SongList` (`app/ui/components/song_list.py`) draws a row at a time from a list of songs, and `SongsView` is now one. It keeps the parts of DataTable's interface the app uses (`cursor_row`, `move_cursor`, `rows`, `get_row_index`, `row_count`, `get_cell`, `action_select_cursor`), so `main.py` is unchanged. It reuses DataTable's style classes and keys, and a search's highlighting is made only for rows as they're drawn. Before replacing the table I measured what it did: its keys, scrolling and clicks, plus screenshots with long, wide-character and bracketed names, a search, a hover and a narrow window scrolled sideways. The new list matches those cell for cell, except where a fix was intended. `play_song` moved to `SongPlayer`, shared with the album and playlist tables. Phase 4's `SongTable._update_dimensions` override is gone: the album and playlist tables size their columns to fit, so it had no users left.
+- Behavior changes, all small:
+  - Square brackets in titles, artists and albums are shown as typed, in the list and in search results. DataTable and `Matcher.highlight` read them as markup, so "[Live] Glass" showed as " Glass".
+  - Opening the menu (`m`) on an empty list does nothing. It used to crash.
+  - A click on the highlighted row plays it, whichever column. DataTable also compared the clicked column.
+  - A refresh that keeps the cursor on its song keeps the scroll position too. DataTable scrolled to the top and back, leaving the row at an edge.
+- At 10,000 songs every target in 0.3 is now met: scrolling stalls 23 ms, typing's worst stall is 67 ms, and clearing takes 162 ms from the keystroke, 150 ms of it the wait for typing to pause.
+
 ### Phase 6: logging (small)
 
 - Apply `cf.logging_level` at startup and when it changes in Settings. Default to INFO, and set `urllib3` to WARNING.
@@ -193,3 +202,17 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 | Worst scrolling stall | 31 → 25 ms | 30 → 31 ms | 36 → 32 ms |
 
   Times from a keystroke include the 150 ms wait for typing to pause.
+- Phase 5, alternating with Phase 4, 3 runs each, on a less loaded machine than the Phase 4 runs above:
+
+| Phase 4 → Phase 5 | 2,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Clearing, keystroke to all rows | 193 → 160 ms | 239 → 168 ms | 304 → 162 ms |
+| Clearing, worst stall | 36 → 7 ms | 7 → 12 ms | 186 → 7 ms |
+| Typing "night", worst stall | 13 → 16 ms | 63 → 33 ms | 101 → 67 ms |
+| One search, keystroke to results | 200 → 198 ms | 270 → 219 ms | 324 → 252 ms |
+| One search, worst stall | 37 → 20 ms | 56 → 34 ms | 85 → 62 ms |
+| Worst scrolling stall | 15 → 15 ms | 22 → 24 ms | 25 → 23 ms |
+| Down key held, worst stall | 18 → 13 ms | 19 → 10 ms | 15 → 12 ms |
+| Full `"songs"` refresh | 43 → 42 ms | 66 → 73 ms | 99 → 97 ms |
+
+  A full refresh is now mostly reading the songs from the database.

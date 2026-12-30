@@ -1,4 +1,3 @@
-from contextlib import nullcontext
 from datetime import datetime
 from functools import partial
 from logging import getLogger
@@ -8,13 +7,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.style import Style
 from textual.containers import Horizontal, HorizontalGroup, Vertical, VerticalScroll
-from textual.widgets import Input, DataTable, Label, ProgressBar, Static, ContentSwitcher
-from textual.coordinate import Coordinate
+from textual.widgets import Input, Label, ProgressBar, Static, ContentSwitcher
 from textual.fuzzy import Matcher
 from textual.reactive import reactive
-from textual.content import Content
 
-from app.ui.components.song_table import SongTable
+from app.ui.components.song_list import SongList
 from app.ui.modals import PropertiesModal, ContextMenu
 
 from app.core.models import Song
@@ -56,10 +53,7 @@ class SongsSearch(Input):
         super().__init__(**kwargs)
         self.placeholder = "Search for a song here..."
 
-class SongsView(SongTable):
-    HEADERS = (
-        ("Title", 40), ("Artist", 25), ("Album", 25), ("Year", 4), ("Plays", 5), ("Duration", 8)
-    )
+class SongsView(SongList):
     BINDINGS = [
         Binding("1", "rewind", "Rewind"),
         Binding("2", "fast_forward", "Fast forward"),
@@ -71,22 +65,15 @@ class SongsView(SongTable):
     search_query: reactive[str] = reactive("")
     shown_query: str = "" # the search the rows show: scoring runs in a thread, so it can lag search_query
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._plain_cells: dict[int, tuple[Content, Content, Content]] = {} # title, artist, album per song id, unsearched
     def on_mount(self) -> None:
-        for name, width in self.HEADERS:
-            self.add_column(name, width=width, key=name)
-        self.cursor_type = "row"
-        self.fixed_columns = 1
         self.songs = self.app.db.get_all_songs()
     def play_song(self, song: Song, position: float = 0.0, paused: bool = False):
         super().play_song(song, position, paused)
         self.update_lyrics(song)
     def listed_songs(self) -> list[Song]:
         """The songs the table shows (a search narrows them), in its order."""
-        by_key = {str(song.id): song for song in self.songs}
-        return [by_key[row.key.value] for row in self.ordered_rows if row.key.value in by_key] # a refresh's search may not have shown yet
+        by_id = {song.id: song for song in self.songs}
+        return [by_id[song.id] for song in super().listed_songs() if song.id in by_id] # a refresh's search may not have shown yet
     def action_rewind(self):
         self.screen.ui_timer.pause()
         self.app.ap.seek(-self.app.cf.playback_interval)
@@ -100,14 +87,9 @@ class SongsView(SongTable):
         self.app.rp.seek(self.app.ap.current_time)
         self.screen.ui_timer.resume()
     def action_menu(self):
-        self.app.push_screen(
-            ContextMenu(
-                self.cursor_row - int(self.scroll_y), 
-                self.coordinate_to_cell_key(Coordinate(self.cursor_row, 0)).row_key.value
-            )
-        )
+        if self.cursor_song is not None:
+            self.app.push_screen(ContextMenu(self.cursor_row - self.scroll_offset.y, self.cursor_song.id))
     def watch_songs(self):
-        self._plain_cells.clear()
         self.update_view(keep_cursor=True)
     def watch_search_query(self):
         self.update_view() # a new search starts at the top
@@ -121,16 +103,10 @@ class SongsView(SongTable):
         if self.search_query:
             self.score_songs(self.search_query, self.songs, keep_cursor)
         else:
-            self.show_rows("", self.songs, [(song, *self.plain_cells(song)) for song in self.songs], keep_cursor)
-    def plain_cells(self, song: Song) -> tuple[Content, Content, Content]:
-        """Kept per song, so clearing a search doesn't make three new Content objects for every song again."""
-        cells = self._plain_cells.get(song.id)
-        if cells is None:
-            cells = self._plain_cells[song.id] = (Content.from_text(song.title), Content.from_text(song.artist), Content.from_text(song.album))
-        return cells
+            self.show_rows("", self.songs, list(self.songs), keep_cursor=keep_cursor)
     @work(thread=True, exclusive=True, group="song_search")
     def score_songs(self, query: str, songs: list[Song], keep_cursor: bool):
-        """In a thread, so typing never blocks scrolling. The rows go in on the main thread."""
+        """In a thread, so typing never blocks scrolling. The list highlights the matches of the rows it draws."""
         matcher = Matcher(query, match_style=Style(bold=True, underline=True))
         results = []
         for song in songs:
@@ -141,16 +117,12 @@ class SongsView(SongTable):
             if search_score > 0:
                 results.append((search_score, song))
         results.sort(key=lambda x: x[0], reverse=True)
-        rows = [(song, matcher.highlight(song.title), matcher.highlight(song.artist), matcher.highlight(song.album)) for _, song in results]
-        self.app.call_from_thread(self.show_rows, query, songs, rows, keep_cursor)
-    def show_rows(self, query: str, songs: list[Song], rows: list[tuple[Song, Content, Content, Content]], keep_cursor: bool = False):
-        """Put in the rows a search of songs found, unless a newer search or a refresh started meanwhile: thread workers can't be stopped."""
+        self.app.call_from_thread(self.show_rows, query, songs, [song for _, song in results], matcher, keep_cursor)
+    def show_rows(self, query: str, songs: list[Song], rows: list[Song], matcher: Matcher | None = None, keep_cursor: bool = False):
+        """List the rows a search of songs found, unless a newer search or a refresh started meanwhile: thread workers can't be stopped."""
         if query != self.search_query or songs is not self.songs:
             return
-        with self.keep_cursor() if keep_cursor else nullcontext():
-            self.clear()
-            for song, title, artist, album in rows:
-                self.add_row(title, artist, album, song.year, song.plays, format_time(song.duration), key=str(song.id))
+        self.set_rows(rows, matcher, keep_cursor)
         self.shown_query = query
     @work(exclusive=True, thread=True)
     def update_lyrics(self, song: Song):

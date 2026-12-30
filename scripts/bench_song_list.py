@@ -53,7 +53,6 @@ class FakeAudio:
 import main as tuimusic_main  # after chdir: opens tuimusic.log here
 from app.core.config import Configuration
 from app.core.models import Song
-from textual.widgets import DataTable
 
 tuimusic_main.AudioPlayback = FakeAudio
 import textual.app as _tapp
@@ -154,7 +153,7 @@ async def run():
                 break
             await pilot.pause(0.05)
         main = app.screen
-        table = main.query_one("#songs_view", DataTable)
+        table = main.query_one("#songs_view")  # a DataTable until Phase 5, a SongList since
         await pilot.pause(0.5)
         if hasattr(main, "settle"):  # wait for the app's own startup freeze (MainScreen.settle), or it lands in a measurement
             for _ in range(100):

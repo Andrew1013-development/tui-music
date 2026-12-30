@@ -329,7 +329,7 @@ def add_songs(app, sample_song, titles):
 
 
 def highlighted(table):
-    return table.ordered_rows[table.cursor_row].key.value
+    return str(table.cursor_song.id)
 
 
 async def test_refresh_keeps_the_cursor_on_its_song(make_real_app, sample_song):

@@ -20,7 +20,7 @@ class MessageOrchestrator:
             match message.target:
                 case "songs" if message.song_id is not None:
                     song = self.app.db.get_song(message.song_id)
-                    for table in main.query("SongTable"): # songs, album and playlist tables
+                    for table in main.query("SongTable, SongList"): # album and playlist tables, songs list
                         table.update_song(song)
                 case "songs":
                     main.query_one("#songs_view").songs = self.app.db.get_all_songs()

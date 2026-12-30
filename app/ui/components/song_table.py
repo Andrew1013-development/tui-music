@@ -5,11 +5,9 @@ from textual.widgets import DataTable
 
 from ...core.models import Song
 
-class SongTable(DataTable):
-    """A table with one row per song, keyed by song id, and a column keyed "Plays"."""
+class SongPlayer:
+    """Plays a song picked in a list of songs: the album and playlist tables, and the songs tab's list."""
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected):
-        self.play_song(self.app.db.get_song(event.row_key.value))
     def play_song(self, song: Song, position: float = 0.0, paused: bool = False):
         """Play song from position seconds (a restored session), paused there if paused. Starting a song counts nothing."""
         for event in self.screen.tracker.flush(): # the previous song's listening time since its last save
@@ -31,13 +29,12 @@ class SongTable(DataTable):
             self.screen.now_playing = None
             self.notify("This track could not be played.", title="Audio playback", severity="error")
         self.screen.ui_timer.resume()
-    def _update_dimensions(self, new_rows):
-        # DataTable measures every cell of every new row to size auto-width columns, and each measurement asks the OS for
-        # the terminal's size: most of the time 10,000 rows took. With fixed widths and one-line rows nothing needs it.
-        if not any(column.auto_width for column in self.columns.values()) and not any(
-                self.rows[key].auto_height for key in new_rows if key in self.rows):
-            new_rows = ()
-        super()._update_dimensions(new_rows) # still sets the scrollable size
+
+class SongTable(SongPlayer, DataTable):
+    """A table with one row per song, keyed by song id, and a column keyed "Plays"."""
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        self.play_song(self.app.db.get_song(event.row_key.value))
     @contextmanager
     def keep_cursor(self):
         """Rebuild the rows inside this block; the cursor returns to its song if that song is still listed."""
