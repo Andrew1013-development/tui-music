@@ -20,7 +20,7 @@ from app.core.online.lrc import LRC, LRCLyric
 
 logger = getLogger(__name__)
 
-SEARCH_DELAY = 0.15 # seconds after the last keystroke: each search rebuilds the song table
+SEARCH_DELAY = 0.15 # seconds after the last keystroke: each search scores every song
 
 class SongsPage(Vertical):
     BINDINGS = [

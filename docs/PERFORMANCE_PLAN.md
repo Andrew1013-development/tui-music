@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–6 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–7 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -161,6 +161,11 @@ DataTable keeps every row and its cells as objects, and it rebuilds them to filt
 ### Phase 7: verify and record
 
 - Benchmark table filled in below. The real terminal checked again (0.2). Full suite and `tests/formal` green. Update `docs/ROADMAP.md` and `docs/CHANGELOG.md`.
+- Done 2026-12-30, except 0.2. On `f490cea` the full suite (639) and `tests/formal` (5) pass. The baseline `358e1cc` and the final code ran alternately, 3 runs each, for the last two rows of the table below. `docs/ROADMAP.md` and `docs/CHANGELOG.md` are updated. A read-through review of the whole branch found:
+  - a stale comment on `SEARCH_DELAY`, fixed
+  - one cost left as it is: each freeze runs a full collection on the main thread, 40–48 ms once after startup, after an import and when the Albums tab is built
+  - one older issue, deferred: selecting a song removed from the library since the list last refreshed calls `play_song(None)`, as the DataTable did
+- Left: the owner scrolls their own library in Windows Terminal (0.2), idle and while a song plays, on this branch.
 
 ## Results
 
@@ -171,6 +176,10 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 | Baseline | `af3c8c8` | — | 106 ms / 433 ms / 818 ms | 225 ms / 1,493 ms / 3,584 ms | — / 60 / 54 |
 | Baseline after merging `main` | `358e1cc` | 74 ms / 224 ms / 300 ms | 119 ms / 485 ms / 680 ms | 155 ms / 740 ms / 1,290 ms | 60 / 55 / 55 |
 | 1: playback bar | `f2ecb8a` | 78 ms / 340 ms / 330 ms | 134 ms / 396 ms / 639 ms | 153 ms / 967 ms / 1,234 ms | 3.3 / 4.0 / 4.7 |
+| Baseline, run beside the final code | `358e1cc` | 179 ms / 628 ms / 720 ms | 240 ms / 849 ms / 1,349 ms | 459 ms / 1,841 ms / 2,434 ms | 53 / 51 / 52 |
+| Final: Phases 1–6 | `f490cea` | 49 ms / 285 ms / 188 ms | 38 ms / 307 ms / 183 ms | 37 ms / 376 ms / 198 ms | 3.7 / 3.7 / 3.7 |
+
+The last two rows alternated under the same background load, which was heavier than for the first rows. For the final code, search and clear run from the keystroke to the rows and include the 150 ms wait for typing to pause. For the baseline they ran on the main thread, so they are also how long the screen froze.
 
 - Phase 1: playing with no input now sends 1.0–1.6 KiB/s instead of about 33. The stalls didn't change: they are garbage-collector pauses (Phase 2). The search columns moved because a generation-2 collection now lands inside the search keystroke in every run. With the collector frozen (`--patch gc-freeze`), 5 runs of each alternating at 2,000 songs: search 302 → 294 ms, clear 444 → 388 ms. So Phase 1 doesn't slow searching.
 - Phase 2 was measured while other apps kept the CPU 25–35% busy, so every timing ran 2–3 times the rows above, and the worst stalls stopped being comparable. Phase 1 and Phase 2 alternated, 3 runs each, with the same benchmark script:
@@ -222,3 +231,18 @@ Medians of 3 runs with `--steps 120`. The worst stall is the larger of "scroll i
 | Full `"songs"` refresh | 43 → 42 ms | 66 → 73 ms | 99 → 97 ms |
 
   A full refresh is now mostly reading the songs from the database.
+- The whole plan, the baseline `358e1cc` alternating with the final `f490cea`, 3 runs each:
+
+| Baseline → final | 2,000 songs | 5,000 songs | 10,000 songs |
+|---|---|---|---|
+| Worst scrolling stall | 179 → 49 ms | 240 → 38 ms | 459 → 37 ms |
+| Typing "night", worst stall | 341 → 49 ms | 567 → 76 ms | 1,104 → 101 ms |
+| Clearing a search | 720 → 188 ms | 1,349 → 183 ms | 2,434 → 198 ms |
+| One search, keystroke to results | 628 → 285 ms | 849 → 307 ms | 1,841 → 376 ms |
+| Down key held, worst stall | 69 → 32 ms | 65 → 36 ms | 66 → 31 ms |
+| Full `"songs"` refresh | 240 → 78 ms | 285 → 125 ms | 489 → 164 ms |
+| Worst garbage-collector pause | 148 ms → none | 228 ms → none | 439 ms → none |
+| Frames/s and data while a song plays, no input | 53 → 3.7, 31 → 1.2 KiB/s | 51 → 3.7, 30 → 1.2 KiB/s | 52 → 3.7, 31 → 1.2 KiB/s |
+| Widgets on the main screen | 1,908 → 238 | 2,323 → 238 | 4,408 → 238 |
+
+  "None" means no pause over 20 ms. Against the targets in 0.3, at 10,000 songs: scrolling stalls 37 ms (under 50); while a song plays, frames go out only when the time or the bar moves; typing never stalls more than 101 ms (under 150); clearing takes 198 ms (under 300).

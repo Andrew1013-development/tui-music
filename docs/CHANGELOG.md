@@ -25,6 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Setup counts the music folder when you reach the scanning page, in the background, instead of walking `~/Music` as soon as setup opens.
 - Setup's tips describe TUIMusic. `/` shows or hides them wherever focus is, except in a text box, where it types a slash. `escape` hides them.
 - Settings has one Playback section, with the startup choices in it.
+- Large libraries stay responsive. The song list draws only the rows on screen, so scrolling and searching 10,000 songs take about as long as 2,000.
+- The search runs once you stop typing for 150 ms, in the background, so typing no longer freezes the screen.
+- While a song plays, the screen is redrawn only when the time or the progress bar moves: about 4 times a second instead of 60.
+- The Albums tab is built the first time you open it, with one widget per album, instead of at startup.
+- Once the library is loaded, the garbage collector no longer pauses the app for a tenth of a second or more while you scroll.
+- A click on the highlighted song plays it, whichever column you click. The song list keeps its scroll position when the library refreshes.
+- `tuimusic.log` is written at INFO unless you choose another level, and no longer records every lyric line or, at DEBUG, every web request's connection.
 
 ### Fixed
 - A lyrics request to LRCLIB gives up after 5 seconds to connect or 10 to answer, instead of waiting forever on a server that stops responding. The lyrics view then says no lyrics were found.
@@ -43,6 +50,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Typing only `-` or `+` in a step box no longer crashes Settings.
 - Update no longer removes songs with uppercase extensions, and files with dots in their names are now imported.
 - A file with no extension, or a truncated FLAC, no longer stops an import or update.
+- Titles, artists and albums with square brackets, such as "[Live] Glass", show the brackets in the song list, search results and the Albums tab.
+- Pressing `m` in an empty song list, or moving to the Albums tab with an empty library, no longer crashes.
+- A logging level in `config.toml` that isn't a real level logs at INFO instead of DEBUG.
 
 ## v0.0.1-10-??? - 2026-10-15
 
