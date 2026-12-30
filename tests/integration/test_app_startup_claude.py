@@ -339,6 +339,30 @@ async def test_the_loaded_library_is_frozen_out_of_the_collectors_walk_and_again
         assert frozen[3:] == [(2, 3, True)]  # a rebuild drops frozen widgets, which only a thaw lets go
 
 
+async def test_each_tab_is_laid_out_before_its_first_visit(make_real_app, sample_song):
+    # a tab's first layout sizes each widget in it for the first time, and each first size asks for another pass of the
+    # whole screen: 100-300 ms on the first visit to Settings or About, unless it was already done at startup
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        await pilot.pause(0.5)
+        main = app.screen
+        tabs = main.query_one(TabbedContent)
+        focused = app.focused
+        assert tabs.active == "songs"  # what the user sees is unchanged
+        assert not main.query("AlbumsWidget")  # the albums grid still waits for its tab
+        for tab in ("artists", "playlists", "folders", "settings", "about", "statistics"):
+            pane = main.query_one(f"TabPane#{tab}")
+            sizes = {widget: widget.virtual_size for widget in pane.walk_children(with_self=True)}
+            tabs.active = tab
+            await pilot.pause(0.2)
+            assert {widget: widget.virtual_size for widget in sizes} == sizes, tab  # the first visit resized nothing
+        tabs.active = "songs"
+        await pilot.pause()
+        assert app.focused is focused
+
+
 def add_songs(app, sample_song, titles):
     return {t: app.db.add_song(dataclasses.replace(sample_song, title=t, filepath=f"/{t}.mp3", plays=0)) for t in titles}
 
@@ -852,6 +876,48 @@ async def test_every_album_is_shown_whole_however_many_there_are(make_real_app, 
         last_row = widgets[35]
         assert app.focused is last_row
         assert page.region.contains_region(last_row.region)  # focus scrolls it into view
+
+
+async def test_the_albums_grid_builds_when_its_tab_opens_even_if_textual_loses_its_show_event(make_real_app, sample_song, monkeypatch):
+    # Textual sends Show only to widgets that were not in the last layout's map, and a read of any widget's position can
+    # rebuild that map on the side: a tab opened just then gets no Show. The tabs laid out at startup made that common.
+    async def lost(self):
+        pass
+    monkeypatch.setattr("app.ui.pages.albums.AlbumsGrid.on_show", lost)
+    app = make_real_app(first_start=False)
+    app.db.add_song(sample_song)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.screen.query_one(TabbedContent).active = "albums"
+        await pilot.pause(0.5)
+        assert len(app.screen.query("AlbumsWidget")) == 1
+
+
+async def test_moving_through_the_albums_with_the_keyboard_scrolls_at_once(make_real_app, sample_song, monkeypatch):
+    # each key held down restarted a smooth scroll that the screen could not draw fast enough: the view trailed the
+    # focused album and went on moving half a second after the key was let go
+    app = make_real_app(first_start=False)
+    for i in range(40):  # 8 rows of 5
+        app.db.add_song(dataclasses.replace(sample_song, title=f"Song {i}", album=f"Album {i:02}", filepath=f"/{i}.mp3"))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.screen.query_one(TabbedContent).active = "albums"
+        await pilot.pause(0.5)
+        page = app.screen.query_one("AlbumsPage")
+        app.screen.query_one("AlbumsGrid").focus()
+        await pilot.pause()
+        animated = []
+        animate = page.animate
+        def record(attribute, *args, **kwargs):
+            animated.append(attribute)
+            return animate(attribute, *args, **kwargs)
+        monkeypatch.setattr(page, "animate", record)
+        for _ in range(7):
+            await pilot.press("down")
+        await pilot.pause(0.3)
+        assert page.scroll_y > 0
+        assert "scroll_y" not in animated
+        assert page.region.contains_region(app.focused.region)
 
 
 async def test_a_long_album_name_is_cut_to_one_line_so_the_year_still_shows(make_real_app, sample_song):

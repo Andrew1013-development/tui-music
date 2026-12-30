@@ -7,10 +7,10 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
-from textual.widgets import Header, TabbedContent, TabPane, Static, Footer, Log
+from textual.widgets import Header, TabbedContent, TabPane, Static, Log
 
 from app.ui.pages.songs import SongsPage, SongsView, LyricsView, PlaybackInfo
-from app.ui.pages.albums import AlbumsPage
+from app.ui.pages.albums import AlbumsPage, AlbumsGrid
 from app.ui.pages.artists import ArtistsPage
 from app.ui.pages.playlists import PlaylistsPage
 from app.ui.pages.folders import FoldersPage
@@ -18,6 +18,7 @@ from app.ui.pages.settings import SettingsPage
 from app.ui.pages.about import AboutPage
 from app.ui.pages.statistics import StatisticsPage
 from app.ui.modals import QuitModal
+from app.ui.components.footer import StableFooter
 from app.core.helpers import freeze_long_lived
 from app.core.models import Song
 from app.core.shuffle import Shuffler
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = 1 / 10 # the playback bar and synced lyrics; PlaybackInfo redraws only what moved
 TRACK_INTERVAL = 1 / 4
+PRESIZED_TABS = ("artists", "playlists", "folders", "settings", "about", "statistics") # not Albums, built on its first visit
 SETTLE_DELAY = 0.3 # seconds without a new widget build before the library is frozen out of the garbage collector's walk
 
 class MainScreen(Screen):
@@ -74,13 +76,31 @@ class MainScreen(Screen):
             with TabPane("Logs", id="logs", disabled=True):
                 yield Log()
         yield PlaybackInfo()
-        yield Footer()
+        yield StableFooter()
     def on_mount(self):
         self.ui_timer = self.set_interval(UPDATE_INTERVAL, self.update_ui, pause=True)
         self.set_interval(TRACK_INTERVAL, self.track_playback) # ui_timer pauses during seeks, so it can't drive this
         self.query_one(PlaybackInfo).update_controls(self.app.cf.volume, self.app.cf.loop, self.app.cf.shuffle)
         self.call_after_refresh(self.restore_session) # once the songs table has its rows
+        self.call_after_refresh(self.lay_out_tabs) # once every page has mounted
         self.settle()
+    def lay_out_tabs(self):
+        """Lay out each tab once with nothing drawn, so its first visit costs no more than a later one. A tab's first
+        layout sizes each widget in it for the first time, and each first size asks for another pass of the whole
+        screen: 100-300 ms on the first visit to Settings or About. Textual lays out only what it shows, and in a batch
+        it lays out nothing, so this calls its private _refresh_layout: tests cover it on the pinned version."""
+        tabs = self.query_one(TabbedContent)
+        shown = tabs.active
+        with self.app.batch_update(): # the tab shown stays on screen throughout
+            for tab in PRESIZED_TABS:
+                tabs.active = tab
+                self._refresh_layout(self.size) # sizes each widget, which asks for a pass
+                self._refresh_layout(self.size) # that pass
+            tabs.active = shown
+            self._refresh_layout(self.size)
+    async def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
+        if event.pane.id == "albums": # as well as on its show event, which Textual can lose
+            await self.query_one("#albums_grid", AlbumsGrid).show_albums()
     _settle_asks = 0
     _settle_thaw = False
     def settle(self, thaw: bool = True):

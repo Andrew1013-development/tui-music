@@ -38,6 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A click on the highlighted song plays it, whichever column you click. The song list keeps its scroll position when the library refreshes.
 - Scrolling the song list reuses the rows it has already drawn, and the playing time no longer makes the whole screen lay out again every second, so scrolling is smoother, most of all while a song plays.
 - `tuimusic.log` is written at INFO unless you choose another level, and no longer records every lyric line or, at DEBUG, every web request's connection.
+- Switching tabs is quicker. The key bar at the bottom is rebuilt only when the keys it shows change, instead of every time focus moves, and each tab except Albums is laid out once at startup, so its first visit costs no more than a later one.
+- Moving through the Albums grid with the arrow keys scrolls at once instead of smoothly, so holding a key no longer leaves the view trailing the focused album.
 
 ### Removed
 - Setup and Settings no longer offer the last.fm switch or the library update at startup, which did nothing yet. Their `config.toml` keys stay.

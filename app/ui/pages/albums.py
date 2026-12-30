@@ -43,6 +43,10 @@ class AlbumsGrid(Grid):
     def on_mount(self):
         self.albums = self.app.db.get_all_albums()
     async def on_show(self):
+        await self.show_albums()
+    async def show_albums(self):
+        """Build the grid if the albums changed since it was built. Called when it shows, and by MainScreen when the
+        Albums tab opens: Textual loses the show event of a tab opened while its layout map is being rebuilt aside."""
         if self._stale:
             await self.build()
     def on_focus(self):
@@ -67,7 +71,9 @@ class AlbumsGrid(Grid):
                 self.current_index += len(self.children) // self.GRID_SIZE * self.GRID_SIZE
         else: 
             self.current_index = self.current_index % len(self.children)
-        self.children[self.current_index].focus()
+        album = self.children[self.current_index]
+        album.focus(scroll_visible=False)
+        album.scroll_visible(animate=False) # at once: held down, a smooth scroll per key trailed the focus by half a second
     def action_unfocus(self):
         # focus the tab heading of the page
         self.screen.focus_next("ContentTabs")
