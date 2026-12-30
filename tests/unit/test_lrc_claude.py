@@ -44,3 +44,11 @@ def test_a_server_that_never_answers_times_out(monkeypatch):
         for conn, _ in accepted:
             conn.close()
         server.close()
+
+
+def test_parsing_lyrics_logs_nothing_per_line(caplog):
+    # it logged each line's regex match at INFO: 40 lines in tuimusic.log for a 40-line song
+    caplog.set_level("DEBUG")
+    lyrics = "\n".join(f"[00:{i:02}.00] line {i}" for i in range(40))
+    assert len(LRC.parse_lyrics(lyrics)) == 40
+    assert [record for record in caplog.records if record.name == lrc.__name__] == []

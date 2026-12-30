@@ -116,11 +116,12 @@ def format_storage_size(raw_size: int) -> str:
     return f"{round(raw_size, 2)} bytes"
 
 def apply_log_level(level) -> None:
-    """Log from this level on (to tuimusic.log too). A bad value, say from a hand-edited config.toml, is ignored."""
+    """Log from this level on (to tuimusic.log too). A bad value, say from a hand-edited config.toml, logs at INFO."""
     try:
         logging.getLogger().setLevel(level)
     except (TypeError, ValueError):
-        logging.getLogger(__name__).warning(f"ignoring logging level {level!r}: not a log level")
+        logging.getLogger().setLevel(logging.INFO)
+        logging.getLogger(__name__).warning(f"logging at INFO: {level!r} is not a log level")
 
 def freeze_long_lived() -> None:
     """Take everything alive now out of the cyclic garbage collector's walk. A full collection walks every tracked

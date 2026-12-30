@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–5 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–6 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -151,6 +151,12 @@ DataTable keeps every row and its cells as objects, and it rebuilds them to filt
 
 - Apply `cf.logging_level` at startup and when it changes in Settings. Default to INFO, and set `urllib3` to WARNING.
 - `LRC.parse_lyrics`: drop the per-line `logger.info`.
+- Done 2026-12-30. Applying `cf.logging_level` at startup and from Settings had already landed on `main` with the settings work (`apply_log_level`), and the config's default was already INFO. This phase:
+  - logs at INFO until the config is read, instead of DEBUG (`basicConfig` in `main.py`)
+  - falls back to INFO when config.toml holds a bad level, instead of staying at whatever level was set
+  - sets `urllib3` to WARNING, so DEBUG no longer adds a connection line and a response line per lyrics, scrobble or MusicBrainz request
+  - drops the per-line `logger.info` in `LRC.parse_lyrics`, which wrote each lyric line's regex match to `tuimusic.log`, 40 lines for a 40-line song at any level
+- In the real app, headless, a session that plays one song with 40 lyric lines writes 8 lines to `tuimusic.log` instead of 49, at DEBUG or INFO. The orchestrator's line per handled message stays: one per library write, not per frame or line.
 
 ### Phase 7: verify and record
 

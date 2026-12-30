@@ -92,11 +92,20 @@ async def test_loop_and_logging_level_apply_at_launch(make_real_app):
 
 
 @pytest.mark.parametrize("level", ["loud", -1.5])
-def test_a_bad_logging_level_in_config_does_not_stop_the_app(make_real_app, level):
+def test_a_bad_logging_level_in_config_does_not_stop_the_app_and_logs_at_info(make_real_app, level):
     Configuration("config.toml").logging_level = level  # edited by hand
-    before = logging.root.level
+    logging.root.setLevel(logging.DEBUG)
     make_real_app(first_start=False)
-    assert logging.root.level == before
+    assert logging.root.level == logging.INFO
+
+
+def test_urllib3_logs_only_warnings_when_the_log_is_at_debug(make_real_app):
+    # every lyrics, scrobble and MusicBrainz request logged its connection and its response at DEBUG
+    Configuration("config.toml").logging_level = logging.DEBUG
+    make_real_app(first_start=False)
+    assert logging.root.level == logging.DEBUG
+    urllib3 = logging.getLogger("urllib3")
+    assert not urllib3.isEnabledFor(logging.INFO) and urllib3.isEnabledFor(logging.WARNING)
 
 
 async def test_finishing_setup_opens_main_screen_with_the_import(make_real_app, sample_song):

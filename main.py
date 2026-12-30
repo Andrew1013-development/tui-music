@@ -21,7 +21,7 @@ from app.core.orchestrator import MessageOrchestrator
 from app.core.controller import LibraryController
 
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO, # until TUIMusic reads cf.logging_level
     format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
     force=True,
     handlers=[
@@ -29,6 +29,7 @@ logging.basicConfig(
         TextualHandler()
     ],
 )
+logging.getLogger("urllib3").setLevel(logging.WARNING) # a connection and a response line per request, at DEBUG
 
 class TUIMusic(App[None]):
     db: Database

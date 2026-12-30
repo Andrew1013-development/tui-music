@@ -1,10 +1,8 @@
-import logging
 from dataclasses import dataclass
 from requests import get
 from re import search
 
 __version__ = "v0.0.2"
-logger = logging.getLogger(__name__)
 
 API_URL = "https://lrclib.net/api/get"
 # (connect, read) seconds. Without a timeout, requests waits forever on a server that stops answering.
@@ -80,7 +78,6 @@ class LRC:
         lines = lyrics.split("\n")
         for line in enumerate(lines):
             match = search(r"\[(\d{2}:\d{2}\.\d{2})\]\s+([\s\S]+)", line[1])
-            logger.info(match)
             if match:
                 lrc_lines.append(LRCLyric(parse_time(match.group(1)), match.group(2), line[0]))
         return lrc_lines
