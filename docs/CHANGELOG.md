@@ -31,9 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Albums tab is built the first time you open it, with one widget per album, instead of at startup.
 - Once the library is loaded, the garbage collector no longer pauses the app for a tenth of a second or more while you scroll.
 - A click on the highlighted song plays it, whichever column you click. The song list keeps its scroll position when the library refreshes.
+- Scrolling the song list reuses the rows it has already drawn, and the playing time no longer makes the whole screen lay out again every second, so scrolling is smoother, most of all while a song plays.
 - `tuimusic.log` is written at INFO unless you choose another level, and no longer records every lyric line or, at DEBUG, every web request's connection.
 
 ### Fixed
+- The Albums tab shows every album whole, five to a row, and scrolls. With many albums the rows shared the page's height, so each album got one line or none. Long names end in "…", so the artist and year still show.
 - A lyrics request to LRCLIB gives up after 5 seconds to connect or 10 to answer, instead of waiting forever on a server that stops responding. The lyrics view then says no lyrics were found.
 - The Discord Rich Presence and LRCLIB switches in Settings are respected. With them off, nothing connects to Discord and nothing is sent to lrclib.net. Turning Rich Presence on or off takes effect at once; the lyrics switch applies from the next song.
 - Discord Rich Presence updates only when playback changes (a new song, pause, resume, seek, loop or end), at most once every 4 s, instead of about 60 times a second. A pause now shows as paused, and the progress bar follows seeks.

@@ -228,8 +228,10 @@ class PlaybackInfo(Vertical):
         """Every playback tick: redraw only what moved, since each update sends a frame to the terminal."""
         playtime = format_time(progress)
         if playtime != self._shown_time:
+            # the same length takes the same room, so skip laying out the screen: up to 30 ms, every second
+            resized = self._shown_time is None or len(playtime) != len(self._shown_time)
             self._shown_time = playtime
-            self.query_one("#song_playtime", Label).update(playtime)
+            self.query_one("#song_playtime", Label).update(playtime, layout=resized)
         bar = self.query_one("#song_progress", ProgressBar)
         half_cells = bar.query_one("#bar").size.width * 2 # the bar draws half cells
         step = int(progress / bar.total * half_cells) if bar.total and half_cells else progress

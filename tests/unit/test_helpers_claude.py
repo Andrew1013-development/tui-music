@@ -124,6 +124,24 @@ class TestFreezeLongLived:
             assert gc.get_freeze_count() > 0
         finally:
             gc.unfreeze()
+    def test_without_a_thaw_only_what_was_made_since_the_last_call_is_collected(self):
+        # a walk of the new objects alone: about 25 ms after the albums grid is built, against 70-100 ms for every object
+        frozen_then_dropped = _Node()
+        earlier = weakref.ref(frozen_then_dropped)
+        try:
+            freeze_long_lived()
+            del frozen_then_dropped
+            alive, dead = _Node(), _Node()
+            gone = weakref.ref(dead)
+            del dead
+            freeze_long_lived(thaw=False)
+            assert gone() is None  # made since, so collected
+            assert earlier() is not None  # frozen before, so left for the next full call
+            assert gc.get_freeze_count() > 0
+            freeze_long_lived()
+            assert earlier() is None
+        finally:
+            gc.unfreeze()
     def test_the_next_call_frees_what_the_last_one_froze(self):
         node = _Node()
         gone = weakref.ref(node)

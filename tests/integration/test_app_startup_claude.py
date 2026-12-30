@@ -312,25 +312,31 @@ async def test_reset_shows_default_choices_in_setup_and_setup_choices_in_setting
 async def test_the_loaded_library_is_frozen_out_of_the_collectors_walk_and_again_after_an_import(make_real_app, sample_song, monkeypatch):
     # a full collection walks every live object: with a big library, a freeze of 100 ms or more
     frozen = []
-    def record():
+    def record(thaw=True):
         main = app.get_screen("main")
-        frozen.append((main.query_one("#songs_view").row_count, len(main.query("AlbumsWidget"))))
+        frozen.append((main.query_one("#songs_view").row_count, len(main.query("AlbumsWidget")), thaw))
     monkeypatch.setattr("app.ui.main.freeze_long_lived", record)
     app = make_real_app(first_start=False)
     app.db.add_song(sample_song)
     async with app.run_test(size=(160, 50)) as pilot:
         await wait_for_screen(app, pilot, MainScreen)
         await pilot.pause(0.5)  # SETTLE_DELAY after the last build
-        assert frozen == [(1, 0)]  # once, with the songs built; the albums grid waits for its tab
+        assert frozen == [(1, 0, True)]  # once, with the songs built; the albums grid waits for its tab
 
         app.db.add_song(dataclasses.replace(sample_song, title="Second", album="Another", filepath="/second.mp3"))
         await app.mo.orchestrate(DatabaseUpdate("all"))  # what an import posts
         await pilot.pause(0.5)
-        assert frozen == [(1, 0), (2, 0)]
+        assert frozen == [(1, 0, True), (2, 0, True)]
 
         app.screen.query_one(TabbedContent).active = "albums"
         await pilot.pause(0.5)
-        assert frozen == [(1, 0), (2, 0), (2, 2)]  # and after the albums grid is built
+        # and after the albums grid is built: it only added widgets, so what is frozen can stay frozen
+        assert frozen[2:] == [(2, 2, False)]
+
+        app.db.add_song(dataclasses.replace(sample_song, title="Third", album="Third Album", filepath="/third.mp3"))
+        await app.mo.orchestrate(DatabaseUpdate("albums"))
+        await pilot.pause(0.5)
+        assert frozen[3:] == [(2, 3, True)]  # a rebuild drops frozen widgets, which only a thaw lets go
 
 
 def add_songs(app, sample_song, titles):
@@ -821,3 +827,42 @@ async def test_with_loop_on_a_song_that_ends_plays_again_and_the_next_does_not_s
         assert app.db.get_song(ids["A"]).completions == 1  # the pass ended
         assert [path for path, _, _ in app.ap.plays] == ["/A.mp3"]
         assert highlighted(table) == str(ids["A"])
+
+
+async def test_every_album_is_shown_whole_however_many_there_are(make_real_app, sample_song):
+    # the grid's rows shared the page's height: with 98 albums at 150x30 each album got a line or none
+    app = make_real_app(first_start=False)
+    for i in range(40):  # 8 rows of 5
+        app.db.add_song(dataclasses.replace(sample_song, title=f"Song {i}", album=f"Album {i:02}", filepath=f"/{i}.mp3"))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.screen.query_one(TabbedContent).active = "albums"
+        await pilot.pause(0.5)
+        widgets = list(app.screen.query("AlbumsWidget"))
+        assert len(widgets) == 40
+        assert {widget.size.height for widget in widgets} == {4}  # the colour, name, artist and year
+        page = app.screen.query_one("AlbumsPage")
+        assert page.max_scroll_y > 0  # the rest of the albums scroll into view
+
+        grid = app.screen.query_one("AlbumsGrid")
+        grid.focus()
+        for _ in range(7):
+            await pilot.press("down")
+        await pilot.pause(0.2)
+        last_row = widgets[35]
+        assert app.focused is last_row
+        assert page.region.contains_region(last_row.region)  # focus scrolls it into view
+
+
+async def test_a_long_album_name_is_cut_to_one_line_so_the_year_still_shows(make_real_app, sample_song):
+    from textual.geometry import Region
+    app = make_real_app(first_start=False)
+    app.db.add_song(dataclasses.replace(sample_song, album="Metal Gear Rising: Revengeance Original Soundtrack", year=2013))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        app.screen.query_one(TabbedContent).active = "albums"
+        await pilot.pause(0.5)
+        widget = app.screen.query_one("AlbumsWidget")
+        lines = [strip.text.rstrip() for strip in widget.render_lines(Region(0, 0, widget.size.width, widget.size.height))]
+        assert lines[1].startswith("Metal Gear") and lines[1].endswith("…")
+        assert lines[3] == "2013"

@@ -82,14 +82,18 @@ class MainScreen(Screen):
         self.call_after_refresh(self.restore_session) # once the songs table has its rows
         self.settle()
     _settle_asks = 0
-    def settle(self):
+    _settle_thaw = False
+    def settle(self, thaw: bool = True):
         """Take the library out of the garbage collector's walk once building has gone quiet: on startup, after an import
-        and after the albums grid rebuilds. Asks made within SETTLE_DELAY of each other share one collection."""
+        and after the albums grid builds. Asks made within SETTLE_DELAY of each other share one collection. thaw=False
+        is for a build that only added widgets: what is frozen stays frozen, and only the new objects are walked."""
         self._settle_asks += 1
+        self._settle_thaw = self._settle_thaw or thaw
         self.set_timer(SETTLE_DELAY, partial(self._freeze, self._settle_asks))
     def _freeze(self, ask: int):
         if ask == self._settle_asks: # a later ask has its own timer
-            freeze_long_lived()
+            thaw, self._settle_thaw = self._settle_thaw, False
+            freeze_long_lived(thaw)
     def restore_session(self):
         """Bring back the song and position from the last quit (startup.remember), playing only if startup.resume."""
         cf = self.app.cf

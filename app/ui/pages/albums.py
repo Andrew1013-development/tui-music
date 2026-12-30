@@ -55,8 +55,9 @@ class AlbumsGrid(Grid):
     async def build(self):
         self._stale = False
         self.current_index = 0
+        rebuilt = bool(self.children) # the old widgets may be frozen: only a thaw lets the collector free them
         await self.recompose()
-        self.screen.settle() # hundreds of new widgets
+        self.screen.settle(thaw=rebuilt) # hundreds of new widgets
     def action_navigate(self, dx: int, dy: int):
         self.current_index += dx + dy * self.GRID_SIZE
         if dy:

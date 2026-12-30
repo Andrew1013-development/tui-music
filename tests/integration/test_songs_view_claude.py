@@ -589,6 +589,26 @@ class TestPlaybackInfo:
                 info.update_progress(11.0)
                 assert update.call_count == 1
             assert str(label.content) == format_time(11.0)
+    async def test_a_new_second_redraws_the_time_without_laying_out_the_screen(self, make_harness_app, fake_db):
+        # a layout of the whole screen took up to 30 ms with a 1,440-song library, and the time changes every second
+        app = make_harness_app(PlaybackInfo(), db=fake_db, include_playback_info=False)
+        async with app.run_test() as pilot:
+            info = app.query_one(PlaybackInfo)
+            label = info.query_one("#song_playtime", Label)
+            info.update_info(make_song(1, duration=900.0))
+            info.update_progress(10.0)
+            await pilot.pause()
+            with patch.object(app.screen, "_refresh_layout", wraps=app.screen._refresh_layout) as layout:
+                info.update_progress(11.0)
+                await pilot.pause()
+                assert layout.call_count == 0
+            assert str(label.content) == format_time(11.0)
+
+            info.update_progress(599.0)
+            await pilot.pause()
+            info.update_progress(600.0)  # one character longer
+            await pilot.pause()
+            assert label.size.width == len(format_time(600.0))
     async def test_the_bar_is_redrawn_only_when_it_moves_by_half_a_cell(self, make_harness_app, fake_db):
         from textual.widgets import ProgressBar
 

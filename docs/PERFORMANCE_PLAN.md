@@ -1,6 +1,6 @@
 # Performance plan: the song list with thousands of songs
 
-Drafted 2026-12-29 (build 387). Status: **Phases 0–7 done** (2026-12-30), except the owner's check in the real terminal (0.2). Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
+Drafted 2026-12-29 (build 387). Status: **Phases 0–7 done** (2026-12-30). The owner's check in the real terminal (0.2) found three things, fixed the same day and waiting for a second check. Follow it the way `PLAN.md` was followed: one commit per phase, each measured with the benchmark before the next.
 
 ## The complaint
 
@@ -96,6 +96,12 @@ Ordered by gain per effort. Every phase: measure before and after with `scripts/
   - Answered 2026-12-30: under 2,000 songs; albums are a mix of singles (1–3 songs), normal albums (5–20) and OST sets (40–120); Windows Terminal; worse while a song plays. The benchmark approximates it with `--songs 2000 --per-album 6` (334 albums), run beside 5,000 and 10,000.
 - 0.2 In that terminal, scroll the song list with a large library (copy a seeded `database.db` from a benchmark run into an isolated data folder, as the `verify-tui-music` skill does, never the repo root): once idle, and once while playing. Run it again after Phases 1 and 2.
   - The owner's own library already lags, so this check is the owner scrolling it in Windows Terminal, by hand. A seeded copy can't check "while playing": its songs have no audio files.
+  - Checked 2026-12-30 on `79a21ef`: mostly smooth, with jitters left in the song list and when switching tabs, and the Albums tab drew only a border. Measured on a copy of that library (1,440 songs, 98 albums) at 150x30, with the frames encoded as a terminal run does, then fixed:
+    - Albums: the grid's rows shared the page's height, so 98 albums got one line or none each. This predates the branch: `afb3e53` drew the same. Rows are now 6 lines and the page scrolls.
+    - Song list: drawing every row on screen again took 12–13 ms a frame (p50). Drawn rows are now kept and reused: 7–9 ms.
+    - While playing: the time label laid out the whole screen every second, 6–33 ms each time. A time of the same length no longer does.
+    - The first Albums visit froze with a full collection, 67–79 ms. A build that only adds widgets now walks just the new objects: 26–27 ms.
+    - Left as they are: each tab switch lays out the screen, 20–35 ms on a later visit and up to 70 ms on the first visit to Settings or Albums. Both versions also had a few 75–115 ms gaps that no frame (21 ms at most) or collection (13 ms at most) explains; this machine was busy with other programs.
 - 0.3 Targets at 10,000 songs: worst scrolling stall under 50 ms; no frames to the terminal while nothing changes, beyond one per second for the clock; a search keystroke under 150 ms; clearing the search under 300 ms.
 
 ### Phase 1: stop the 60 Hz repaint (small)

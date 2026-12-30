@@ -4,6 +4,7 @@ from rich.segment import Segment
 from rich.style import Style
 from textual import events
 from textual.binding import Binding
+from textual.cache import LRUCache
 from textual.content import Content
 from textual.fuzzy import Matcher
 from textual.geometry import Region, Size, Spacing
@@ -115,6 +116,7 @@ class SongList(SongPlayer, ScrollView, can_focus=True):
         self._row_of: dict[str, int] = {} # song id, as a string like DataTable's row keys, to its row
         self._matcher: Matcher | None = None # the search that listed these songs, if one did
         self._names: dict[int, tuple[Content, Content, Content]] = {} # title, artist, album per song id, made when drawn
+        self._lines: LRUCache[tuple, Strip] = LRUCache(1000) # drawn rows, by all that sets their look: a scroll shows rows already drawn
         self._cursor_row = 0
         self._hover_row = 0
         self._show_hover = False # only once the mouse moves; a key hides it again, as in DataTable
@@ -152,6 +154,7 @@ class SongList(SongPlayer, ScrollView, can_focus=True):
         self._row_of = {str(song.id): row for row, song in enumerate(songs)}
         self._matcher = matcher
         self._names.clear()
+        self._lines.clear()
         self._hover_row = 0 # as DataTable's clear() did: under the cursor, until the mouse moves
         self.virtual_size = Size(sum(self._widths), len(songs) + 1)
         if kept is not None and str(kept.id) in self._row_of:
@@ -166,6 +169,7 @@ class SongList(SongPlayer, ScrollView, can_focus=True):
         if row is not None:
             self._listed[row] = song
             self._names.pop(song.id, None)
+            self._lines.clear()
             self._refresh_row(row)
     def move_cursor(self, *, row: int, animate: bool = False):
         self._set_cursor(row, animate)
@@ -188,16 +192,26 @@ class SongList(SongPlayer, ScrollView, can_focus=True):
             self._show_hover = False
             self._refresh_row(self._hover_row)
 
+    def notify_style_update(self) -> None:
+        super().notify_style_update()
+        self._lines.clear() # a theme's colours
+
     def render_line(self, y: int) -> Strip:
         scroll_x, scroll_y = self.scroll_offset # rounded, as DataTable drew: scroll_x is fractional while scrolling
         row = -1 if y == 0 else scroll_y + y - 1 # -1: the header
         width, base = self.size.width, self.rich_style
         if row >= len(self._listed):
             return Strip.blank(width, base)
+        hover = self._show_hover and row == self._hover_row
+        cursor = row != -1 and row == self._cursor_row
+        key = (row, hover, cursor, width, scroll_x, base) # base: the focus tints the background
+        line = self._lines.get(key)
+        if line is None:
+            line = self._lines[key] = self._draw_row(row, hover, cursor, width, scroll_x, base)
+        return line
+    def _draw_row(self, row: int, hover: bool, cursor: bool, width: int, scroll_x: int, base: Style) -> Strip:
         component = self.get_component_rich_style
         header = row == -1
-        hover = self._show_hover and row == self._hover_row
-        cursor = not header and row == self._cursor_row
         if header:
             values, row_style = self._labels, component("datatable--header")
             fixed_style = row_style

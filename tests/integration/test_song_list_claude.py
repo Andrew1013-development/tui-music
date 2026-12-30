@@ -114,6 +114,7 @@ class TestSongListDrawing:
         async with app.run_test(size=(160, 20)) as pilot:
             await pilot.pause()
             view = app.query_one(SongsView)
+            assert cells(view.render_line(1).text, TITLE, ARTIST, ALBUM, YEAR, PLAYS)[4] == " 1     "  # drawn before the update
             view.update_song(dataclasses.replace(song, plays=5))
             assert view.get_cell("1", "Plays") == 5
             assert cells(view.render_line(1).text, TITLE, ARTIST, ALBUM, YEAR, PLAYS)[4] == " 5     "
@@ -233,6 +234,30 @@ class TestSongListMouse:
 
 class TestSongListWork:
     # the point of the list: what it does for 10,000 songs depends on the rows on screen
+    async def test_scrolling_a_line_draws_only_the_row_that_came_into_view(self, make_harness_app, fake_db):
+        # drawing every row on screen again took about 18 ms a frame with a 1,440-song library, at 150x30
+        app = song_list(fake_db, [make_song(i, title=f"Song {i:03}") for i in range(1, 101)], make_harness_app)
+        async with app.run_test(size=(160, 20)) as pilot:
+            view = app.query_one(SongsView)
+            await pilot.pause()
+            with patch.object(view, "_values", wraps=view._values) as drawn:
+                view.scroll_to(y=1, animate=False)
+                await pilot.pause()
+                assert [song.title for song, in (call.args for call in drawn.call_args_list)] == [f"Song {view.size.height:03}"]  # below the header, rows 1 to height-1 were on screen
+            assert view.render_line(1).text.startswith(" Song 002")
+    async def test_a_theme_change_redraws_the_rows_in_its_colours(self, make_harness_app, fake_db):
+        app = song_list(fake_db, [make_song(i) for i in range(1, 4)], make_harness_app)
+        async with app.run_test(size=(160, 20)) as pilot:
+            view = app.query_one(SongsView)
+            view.focus()
+            await pilot.pause()
+            cursor = view.render_line(1)
+            app.theme = "textual-light" if app.theme != "textual-light" else "nord"
+            await pilot.pause()
+            assert view.render_line(1).text == cursor.text
+            assert {segment.style.bgcolor for segment in view.render_line(1)} == {view.get_component_rich_style("datatable--cursor").bgcolor} | {
+                view.get_component_rich_style("datatable--fixed-cursor").bgcolor}
+            assert {segment.style.bgcolor for segment in view.render_line(1)} != {segment.style.bgcolor for segment in cursor}
     async def test_a_search_highlights_only_the_rows_on_screen(self, make_harness_app, fake_db, monkeypatch):
         highlighted = []
         highlight = song_list_module.highlight

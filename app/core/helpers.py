@@ -123,11 +123,13 @@ def apply_log_level(level) -> None:
         logging.getLogger().setLevel(logging.INFO)
         logging.getLogger(__name__).warning(f"logging at INFO: {level!r} is not a log level")
 
-def freeze_long_lived() -> None:
+def freeze_long_lived(thaw: bool = True) -> None:
     """Take everything alive now out of the cyclic garbage collector's walk. A full collection walks every tracked
     object, and a big library's songs, rows and widgets are hundreds of thousands of them: a freeze of 100 ms or more.
-    Unfreezing first lets this call's collection free what the last call froze and has since become garbage."""
-    gc.unfreeze()
+    The thaw lets this call's collection free what the last call froze and has since become garbage. Without it the
+    collection walks only what was made since the last call: about 25 ms after the albums grid is built, not 70-100."""
+    if thaw:
+        gc.unfreeze()
     gc.collect()
     gc.freeze()
 

@@ -151,13 +151,13 @@ class TestAlbumsGridBuildsWhenShown:
             await pilot.pause()
             assert len(app.query(AlbumsWidget)) == 0
             settled = []
-            app.screen.settle = lambda: settled.append(len(app.query(AlbumsWidget)))
+            app.screen.settle = lambda thaw=True: settled.append((len(app.query(AlbumsWidget)), thaw))
 
             app.query_one(TabbedContent).active = "albums"
             await pilot.pause()
             await pilot.pause()
             assert len(app.query(AlbumsWidget)) == 7
-            assert settled == [7]  # then frozen out of the garbage collector's walk
+            assert settled == [(7, False)]  # then frozen out of the garbage collector's walk, keeping what is frozen
     async def test_a_refresh_while_hidden_waits_until_the_tab_is_shown_again(self, make_harness_app, fake_db):
         fake_db.get_all_albums.return_value = make_albums(3)
         app = make_harness_app(_AlbumsInATab(), db=fake_db)
