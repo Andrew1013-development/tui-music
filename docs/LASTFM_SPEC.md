@@ -10,7 +10,7 @@ TUIMusic already decides when a song counts as played, using the last.fm rule. T
 
 **Goals**
 - Every eligible play reaches last.fm once, in order, with the time the song started.
-- Losing the connection, quitting or crashing loses no saved play.
+- Losing the connection, quitting or crashing loses no saved play. Only last.fm refusing a play, or the user (section 4), deletes one.
 - The switch does what it says: off means nothing is recorded for last.fm and nothing is sent.
 - The app starts and plays music normally with no API key, no `.env`, no keychain and no network.
 
@@ -39,22 +39,23 @@ The controls are in `OnlineOptions`, so Settings and first setup both show them.
 
 | State | Row | Switch |
 |---|---|---|
-| No API key | `Needs an API key in .env` | disabled, off |
+| No API key | `Needs an API key in .env` | disabled, shows the saved setting |
 | Signed out | `Not signed in` · **Sign in** | disabled, off |
 | Approving | `Approve TUIMusic at <link>` · **I've approved it** | disabled, off |
 | Signed in | `Signed in as <name>` · **Sign out** | enabled |
-| Sign-in expired | `Sign in again as <name>` · **Sign in** | enabled |
+| Sign-in expired | `Sign in again as <name>` · **Sign in** · **Sign out** | enabled |
+| API key refused | `last.fm refused the API key in .env` · **Sign out** | enabled |
 
 - **Sign in** gets a link in a worker, opens it with `App.open_url`, and also shows it as text for terminals that can't open a browser.
 - **I've approved it** asks last.fm for the session key. If the user hasn't approved yet (code 14), a notification says so and the row stays. If the link expired (code 15) or the request failed, a notification says why. An expired link returns the row to its previous state.
-- Signing in turns the switch on (owner).
+- Signing in turns the switch on (owner). Only signing in or out, Reset and the user change the saved setting: a missing or refused key never does, so fixing `.env` and relaunching picks up where it left off. (call)
 - Being offline shows nothing (owner). The user is notified once when last.fm stops accepting the session, and once when the API key is refused.
 - If the keychain can't store the session key, the user stays signed in until they quit, and a notification says so (owner).
 
 ## 4. Rules
 
 ### Which plays are scrobbled
-A play is saved for last.fm when `PlayTracker` reports `PlayCounted`, the switch is on, the state is signed in or expired, and the song:
+A play is saved for last.fm when `PlayTracker` reports `PlayCounted`, the switch is on, a user is signed in or was until the session expired or the key went missing or was refused (`last_fm_user` is set), and the song:
 - has an artist,
 - has a title that came from its tags. A title equal to the file name is the fallback, which last.fm asks clients not to send,
 - is longer than 30 s. This also excludes an unknown length (`0.0`).
@@ -62,7 +63,9 @@ A play is saved for last.fm when `PlayTracker` reports `PlayCounted`, the switch
 With loop on, each pass that counts as a play is its own scrobble. Local play counts don't change.
 
 ### What is sent
-Artist, title and start time (Unix seconds, UTC) always. When known: album, duration in whole seconds, track number as an integer (`3/12` becomes `3`; anything without leading digits is left out), and the album artist when it differs from the artist.
+Artist, title and start time (Unix seconds, UTC) always. When known: album, duration in whole seconds, track number as an integer (`3/12` becomes `3`; anything without leading digits is left out), and the album artist.
+
+The album artist is left out when it equals the artist or the artist's first comma-separated name. (call) Import fills a missing album artist tag with that first name (`_get_or_create_album`), so "Tyler, The Creator" would otherwise be sent as album artist "Tyler". A real tag that happens to match is left out too, which is harmless because the field is optional.
 
 The text is stored with the play, never looked up later, because song ids restart after a purge and Update can delete songs.
 
@@ -76,12 +79,11 @@ Sent when a pass through a song starts playing. That covers a new song, each loo
 | Accepted | Delete the play. |
 | Ignored, except for the daily limit (`ignoredMessage` code other than 0 or 5) | Delete it, and log the song and the reason. |
 | Ignored for the daily limit (`ignoredMessage` code 5) | Keep it, retry later. (call) |
-| Error 11 or 16, HTTP 500, 502, 503 or 504, network error, unreadable response | Keep, retry later. `pylast` reports those HTTP codes as `WSError`, not `NetworkError`. |
+| Error 8, 11 or 16, HTTP 500, 502, 503 or 504, network error, unreadable response | Keep, retry later. Code 8 is a call: pylast names it "operation failed". `pylast` reports those HTTP codes as `WSError`, not `NetworkError`. |
 | Error 29 (rate limit) | Keep, retry later. (call) |
-| Error 9 (session refused) | Keep. Delete the session key, move to the expired state, notify. |
-| Error 4, 10, 13, 14, 15, 17 or 26 (key or sign-in problem) | Keep. Stop sending until the next launch or sign-in, notify once. (call) Deleting plays over a wrong key in `.env` would lose them all. |
-| Any other error, batch of several | Send the plays in that batch one at a time, once, so one bad play can't take 49 good ones with it. (call) |
-| Any other error, single play | Delete it, and log it. |
+| Error 4, 9, 14, 15 or 17 (sign-in refused) | Keep. Delete the session key, move to the expired state, notify. |
+| Error 10, 13 or 26 (API key refused) | Keep. Move to the "API key refused" state and stop sending until the next launch, notify once. (call) Deleting plays over a wrong key in `.env` would lose them all. |
+| Any other error | Send that batch's plays one at a time, once. If at least one is accepted, delete the ones refused and log them. If none is, keep them all and retry later. (call) One bad play can't take 49 good ones with it, and a fault at last.fm can't erase the backlog. A lone bad play goes once a later play is accepted beside it. |
 
 **Retry timing (call):** at launch, whenever a new play is saved, and otherwise after 1 minute, doubling to at most 30. A success resets the wait.
 
@@ -117,11 +119,13 @@ Sent when a pass through a song starts playing. That covers a new song, each loo
 
 ### Flow
 1. `track_playback` runs on the UI thread. For `Started` it hands `self.now_playing` to `LastFM`, which only puts it on a queue.
-2. For `PlayCounted` it takes the same `Song` snapshot and saves the scrobble in a thread worker through `LibraryController`. This is separate from the local play count, so one failing doesn't stop the other. It then wakes the sender.
+2. For `PlayCounted` it takes the same `Song` snapshot and saves the scrobble in a thread worker through `LibraryController`. This is separate from the local play count, so one failing doesn't stop the other. It then wakes the sender. If the database is locked, as it is for the whole of a library import, the worker keeps trying until the save works or the app quits. (call) Quitting during an import can therefore lose a play counted during it.
 3. The sender sends the latest now playing, then the waiting plays, oldest first, up to 50 per request.
 4. It deletes plays only after last.fm answers.
 
 A crash, or a timeout after last.fm accepted a batch, can send plays again with the same start time. This is accepted. Whether last.fm drops such repeats was not verified.
+
+Two copies of the app running on the same data folder, such as two browser sessions of `textual serve`, can also send the same play twice. This is accepted too. (call)
 
 Quitting never waits for the sender. It is a daemon thread, and unsent plays stay in the table.
 
@@ -133,7 +137,7 @@ Quitting never waits for the sender. It is a daemon thread, and unsent plays sta
 ### Credentials
 - **API key and secret:** `LASTFM_API_KEY` and `LASTFM_API_SECRET`, from the environment or from `.env` in the folder TUIMusic is started from, next to `config.toml`. The environment wins. Read with `dotenv_values`, so nothing else in `.env` enters the process environment. Each user supplies their own (owner).
 - **Session key:** in the system keychain through `keyring` (owner), stored under the last.fm username. A run in a temp folder has no username, so it can't touch the real entry.
-- **Username:** `online.last_fm_user` in `config.toml`, default `""`. The state follows from the two: no username is signed out, a username with a key is signed in, and a username without a key is expired.
+- **Username:** `online.last_fm_user` in `config.toml`, default `""`. The state follows from the two: no username is signed out, a username with a session key is signed in, and a username without one is expired. A missing API key overrides all three on screen but changes nothing stored. "API key refused" is held in memory only, so a relaunch tries again.
 - Any keychain error counts as "no key" when reading and as "could not save" when writing. It never stops the app. The keychain is read off the UI thread.
 
 ### Log safety
