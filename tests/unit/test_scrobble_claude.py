@@ -23,6 +23,7 @@ def song(**changes) -> Song:
     ({"artist": "  "}, False),
     ({"artist": None}, False),  # the column allows it
     ({"title": "06 karma.mp3"}, False),  # the file name fallback
+    ({"title": " x.mp3", "filepath": join("music", " x.mp3")}, False),  # the same, for a name that starts with a space
     ({"title": "06 karma"}, True),  # a tag that only looks like the file name
     ({"title": ""}, False),
     ({"title": "  "}, False),
@@ -43,6 +44,12 @@ def test_every_field_of_a_well_tagged_song():
 
 @pytest.mark.parametrize("raw, sent", [
     (3, 3), ("3/12", 3), (" 3/12", 3), ("07", 7), (0, None), ("0/12", None), ("A1", None), (None, None), ("", None),
+    (-1, None), ("-1/12", None),
+    (999999999, 999999999),
+    # corrupt tags: an SQLite column can't hold the first, and int() refuses the second
+    ("99999999999999999999/1", None), ("9" * 5000 + "/1", None), (9999999999, None),
+    (1e20, None), (1.2345678901234567e19, None),  # what SQLite makes of a tag of 20 digits
+    (1.05, None),
 ])
 def test_track_number(raw, sent):
     assert to_scrobble(song(track_number=raw), 0).track_number == sent
@@ -80,6 +87,11 @@ def test_padding_is_stripped_and_a_blank_album_left_out():
     assert (s.artist, s.title, s.album) == ("Radiohead", "Karma Police", "")
 
 
+def test_text_outside_latin_script_is_unchanged():
+    s = to_scrobble(song(title="Trễ giờ cơm", artist="黒い涙", album="黒い涙", album_artist="Trễ giờ cơm"), 0)
+    assert (s.title, s.artist, s.album, s.album_artist) == ("Trễ giờ cơm", "黒い涙", "黒い涙", "Trễ giờ cơm")
+
+
 def test_request_params_index_each_play_and_leave_out_unknown_fields():
     assert request_params([Scrobble("A", "T", 5), Scrobble("B", "U", 6, "Al", "AA", 2, 90)]) == {
         "artist[0]": "A", "track[0]": "T", "timestamp[0]": 5,
@@ -88,18 +100,24 @@ def test_request_params_index_each_play_and_leave_out_unknown_fields():
     }
 
 
+CODES = range(1000)  # last.fm's own and every HTTP status
+RETRY = [8, 11, 16, 29, 500, 502, 503, 504]
+SIGN_IN = [4, 9, 14, 15, 17]
+KEY_REFUSED = [10, 13, 26]
+
+
 @pytest.mark.parametrize("expected, codes", [
-    (Verdict.RETRY, (8, 11, 16, 29, 500, 502, 503, 504)),
-    (Verdict.SIGN_IN, (4, 9, 14, 15, 17)),
-    (Verdict.KEY_REFUSED, (10, 13, 26)),
-    (Verdict.UNKNOWN, (6, 7, 99)),
+    (Verdict.RETRY, RETRY),
+    (Verdict.SIGN_IN, SIGN_IN),
+    (Verdict.KEY_REFUSED, KEY_REFUSED),
+    (Verdict.UNKNOWN, [c for c in CODES if c not in RETRY + SIGN_IN + KEY_REFUSED]),
 ])
 def test_verdicts(expected, codes):
-    assert [verdict(code) for code in codes] == [expected] * len(codes)
+    assert [c for c in CODES if verdict(c) is expected] == codes
 
 
 def test_only_the_daily_limit_keeps_an_ignored_play():
-    assert [c for c in range(1, 8) if keep_ignored(c)] == [5]
+    assert [c for c in CODES if keep_ignored(c)] == [5]
 
 
 def test_retry_wait_doubles_to_half_an_hour():

@@ -55,7 +55,8 @@ def to_scrobble(song: Song, started_at: float) -> Scrobble:
     # import fills a missing album artist with the song's first artist, so "Tyler" may be a guess for "Tyler, The Creator"
     if album_artist in (artist, artist.split(",")[0].strip()):
         album_artist = ""
-    track = re.match(r"\s*(\d+)", str(song.track_number)) # tags hold "3/12" too
+    # tags hold "3/12" too; one over 9 digits is corrupt, and SQLite makes a float of a number too big for its integers
+    track = None if isinstance(song.track_number, float) else re.match(r"\s*(\d{1,9})(?!\d)", str(song.track_number))
     return Scrobble(
         artist=artist,
         title=song.title.strip(),
