@@ -382,7 +382,7 @@ class TestScrobbles:
         new, old = Scrobble("B", "Trễ giờ cơm", 20, "Al", "AA", 2, 90), Scrobble("黒", "黒い涙", 10)
         db.add_scrobble("ann", new)
         db.add_scrobble("ann", old)
-        assert [s for _, s in db.get_scrobbles("ann")] == [old, new]
+        assert repr([s for _, s in db.get_scrobbles("ann")]) == repr([old, new])  # last.fm must get 20, and 20.0 == 20
     def test_limit(self, db):
         for t in range(60):
             db.add_scrobble("ann", Scrobble("A", "T", t))
@@ -402,12 +402,12 @@ class TestScrobbles:
         db.delete_scrobbles_except("")
         assert db.get_scrobbles("ann") == db.get_scrobbles("bob") == []
     def test_delete_by_id(self, db):
-        first = db.add_scrobble("ann", Scrobble("A", "T", 1))
-        second = db.add_scrobble("ann", Scrobble("A", "T", 1))  # the same play twice is two rows
-        db.delete_scrobbles([first])
-        assert db.get_scrobbles("ann") == [(second, Scrobble("A", "T", 1))]
+        play = Scrobble("A", "T", 1)
+        ids = [db.add_scrobble("ann", play) for _ in range(5)]  # the same play five times is five rows
+        db.delete_scrobbles(ids[::2])  # last.fm can answer for only some plays of a batch
+        assert db.get_scrobbles("ann") == [(ids[1], play), (ids[3], play)]
         db.delete_scrobbles([])
-        assert len(db.get_scrobbles("ann")) == 1
+        assert len(db.get_scrobbles("ann")) == 2
     def test_purge_keeps_them(self, db):
         db.add_scrobble("ann", Scrobble("A", "T", 1))
         db._purge_database()

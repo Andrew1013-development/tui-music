@@ -64,6 +64,17 @@ class TestScrobbles:
         controller.delete_scrobbles_except("ann")
         assert (len(db.get_scrobbles("ann")), db.get_scrobbles("bob")) == (1, [])
         assert controller.posted == []  # no table shows unsent plays
+    @pytest.mark.parametrize("write, db_method", [
+        (lambda c: c.save_scrobble("ann", Scrobble("A", "T", 1)), "add_scrobble"),
+        (lambda c: c.delete_scrobbles([1]), "delete_scrobbles"),
+        (lambda c: c.delete_scrobbles_except("ann"), "delete_scrobbles_except"),
+    ])
+    def test_a_locked_database_raises_and_posts_nothing(self, controller, db, monkeypatch, write, db_method):
+        """Callers try again only if they see the failure. A hidden one loses a play, or sends it twice."""
+        monkeypatch.setattr(db, db_method, Mock(side_effect=sqlite3.OperationalError("database is locked")))
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            write(controller)
+        assert controller.posted == []
 
 
 class TestPlaylists:
@@ -145,9 +156,9 @@ class TestLibrary:
         assert db.get_scrobbles("ann") == []
     def test_reset_finishes_when_the_scrobbles_cannot_be_deleted(self, controller, db, sample_song, monkeypatch, caplog):
         add_song(db, sample_song)
-        monkeypatch.setattr(db, "delete_scrobbles_except", Mock(side_effect=sqlite3.OperationalError("database is locked")))
+        monkeypatch.setattr(db, "delete_scrobbles_except", Mock(side_effect=sqlite3.Error("database is damaged")))
         controller.reset()
         controller.app.cf.reset_config.assert_called_once_with()
         assert db.library_count == 0
         assert refreshes(controller) == [("all", None)]
-        assert "database is locked" in caplog.text
+        assert "database is damaged" in caplog.text

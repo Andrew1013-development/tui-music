@@ -74,6 +74,19 @@ def test_reopening_a_migrated_file_changes_nothing(tmp_path):
     assert list(tmp_path.glob("*.bak-*")) == []
 
 
+def test_two_copies_opening_a_new_file_together_both_start(tmp_path):
+    path = tmp_path / "database.db"
+    class Scripts:
+        def glob(self, pattern):  # called once this copy has read the version: the other copy migrates the file now
+            Database(str(path))
+            return MIGRATIONS.glob(pattern)
+
+    Database(str(path), Scripts())
+
+    assert sql(path, "PRAGMA user_version") == [(LATEST,)]
+    Database(str(path))  # and the next launch works
+
+
 def test_v001_file_is_refused_with_a_backup_and_left_alone(tmp_path):
     path = tmp_path / "database.db"
     with closing(sqlite3.connect(path)) as conn:

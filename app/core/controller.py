@@ -98,5 +98,5 @@ class LibraryController:
         self.purge_library()
         try:
             self.delete_scrobbles_except("")
-        except sqlite3.Error as e: # half a Reset is worse: the settings are already gone, and the next launch deletes these rows
+        except sqlite3.Error as e: # half a Reset is worse: the settings are already gone, and the next launch deletes these rows unless their user signs in again
             logger.error(f"Reset kept the unsent scrobbles: {e}")

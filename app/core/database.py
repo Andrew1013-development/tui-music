@@ -587,18 +587,24 @@ class Database:
                         f"Delete {self.db_path}, start TUIMusic again and re-import your library."
                     )
             conn.execute("PRAGMA foreign_keys = OFF") # rebuilding a table drops it while others refer to it; checked below
+            conn.autocommit = True # otherwise executescript commits before it runs, which lets go of the lock
             for number, path in pending:
+                # one transaction per migration, so a failure leaves the file at the previous version
+                conn.execute("BEGIN IMMEDIATE")
                 try:
-                    # one transaction per migration, so a failure leaves the file at the previous version
-                    conn.executescript(f"BEGIN;\n{path.read_text(encoding="utf-8")}")
+                    if conn.execute("PRAGMA user_version").fetchone()[0] >= number: # another copy of the app ran it first
+                        conn.execute("ROLLBACK")
+                        continue
+                    conn.executescript(path.read_text(encoding="utf-8"))
                     if number in data_steps:
                         data_steps[number](conn.cursor())
                     if conn.execute("PRAGMA foreign_key_check").fetchone():
                         raise IntegrityError(f"migration {path.name} left broken references")
                     conn.execute(f"PRAGMA user_version = {number}")
-                    conn.commit()
+                    conn.execute("COMMIT")
                 except Exception:
-                    conn.rollback()
+                    if conn.in_transaction: # SQLite has already rolled back after some errors, such as a full disk
+                        conn.execute("ROLLBACK")
                     raise
                 logger.info(f"migrated {self.db_path} to version {number}")
     def _rebuild_albums(self, cursor: Cursor) -> None:
