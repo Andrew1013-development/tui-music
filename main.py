@@ -30,6 +30,8 @@ logging.basicConfig(
     ],
 )
 logging.getLogger("urllib3").setLevel(logging.WARNING) # a connection and a response line per request, at DEBUG
+for name in ("pylast", "httpx2", "httpcore2"): # pylast logs every answer at DEBUG, and one holds the last.fm session key
+    logging.getLogger(name).setLevel(logging.WARNING)
 
 class TUIMusic(App[None]):
     db: Database

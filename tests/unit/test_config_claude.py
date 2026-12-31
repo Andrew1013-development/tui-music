@@ -29,6 +29,7 @@ class TestConfigurationLoadsFromFile:
         assert cf.rich_presence is False
         assert cf.lrc is False
         assert cf.last_fm is False
+        assert cf.last_fm_user == ""  # an older config has none
     def test_debug_and_appearance_settings(self, config_file):
         cf = Configuration(config_file)
         assert cf.logging_level == 20
@@ -59,6 +60,7 @@ class TestConfigurationSettersPersist:
             ("rich_presence", True),
             ("lrc", True),
             ("last_fm", True),
+            ("last_fm_user", "ann"),
             ("logging_level", 10),
             ("color_scheme", 2),
             ("theme", "nord"),

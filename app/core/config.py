@@ -15,7 +15,7 @@ def _defaults() -> dict:
         "startup": {"first_start": True, "remember": True, "resume": True},
         "library": {"path": str(Path.home() / "Music"), "update": 0},
         "playback": {"volume": 100, "volume_interval": 5, "playback_interval": 10, "loop": False, "shuffle": False, "shuffle_algorithm": 0},
-        "online": {"rich_presence": False, "lrc": False, "last_fm": False},
+        "online": {"rich_presence": False, "lrc": False, "last_fm": False, "last_fm_user": ""}, # last_fm_user "" means nobody is signed in
         "debug": {"logging_level": 20},
         "appearance": {"color_scheme": 0, "theme": "textual-dark"},
         "session": {"song_id": 0, "position": 0.0}, # where the last quit left off; song_id 0 means none
@@ -200,6 +200,13 @@ class Configuration:
     @last_fm.setter
     def last_fm(self, enabled: bool):
         self._data["online"]["last_fm"] = enabled
+        self.save()
+    @property
+    def last_fm_user(self) -> str:
+        return self._data["online"]["last_fm_user"]
+    @last_fm_user.setter
+    def last_fm_user(self, username: str):
+        self._data["online"]["last_fm_user"] = username
         self.save()
     @property
     def logging_level(self):

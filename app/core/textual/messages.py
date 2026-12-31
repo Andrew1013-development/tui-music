@@ -23,3 +23,12 @@ class DatabaseUpdate(AppMessage):
         self.song_id = song_id
     def __str__(self):
         return f"database update to {self.target}"
+class LastFMUpdate(AppMessage):
+    def __init__(self, notice: str | None = None):
+        """
+        The last.fm account's state changed on its own thread.
+
+        :param notice: what to tell the user, if anything
+        """
+        super().__init__()
+        self.notice = notice
