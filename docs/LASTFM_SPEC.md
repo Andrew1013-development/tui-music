@@ -121,7 +121,7 @@ Sent when a pass through a song starts playing. That covers a new song, each loo
 1. `track_playback` runs on the UI thread. For `Started` it hands `self.now_playing` to `LastFM`, which only puts it on a queue.
 2. For `PlayCounted` it takes the same `Song` snapshot and saves the scrobble in a thread worker through `LibraryController`. This is separate from the local play count, so one failing doesn't stop the other. It then wakes the sender. If the database is locked, as it is for the whole of a library import, the worker keeps trying until the save works or the app quits. (call) Quitting during an import can therefore lose a play counted during it.
 3. The sender sends the latest now playing, then the waiting plays, oldest first, up to 50 per request.
-4. It deletes plays only after last.fm answers.
+4. It deletes plays only after last.fm answers. If the database is locked at that moment, it retries the delete and sends nothing until it works, because sending again would repeat plays on the profile.
 
 A crash, or a timeout after last.fm accepted a batch, can send plays again with the same start time. This is accepted. Whether last.fm drops such repeats was not verified.
 
@@ -157,6 +157,7 @@ No test may reach last.fm or the real keychain. `LastFM` takes its network and k
 - **Integration:** migration 0004 on an existing database; order and batches over 50; plays surviving a restart; each row of the switch and sign-out table; two users never mixing; startup with no `.env`, no key and a failing keychain; each state of the settings row; Reset; no session key in the log at Debug.
 - **Existing tests that change on purpose:** `test_settings_hides_the_controls_no_feature_reads` and `test_online_switches_start_off_and_save` say the switch is absent. Tracker tests that compare whole event lists gain `Started`. `HarnessApp`, `SetupApp` and the startup tests need a fake `lf`. Tests that pin the schema version move to 4.
 - **Real app:** `verify-tui-music` with last.fm stubbed in its `drive.py`. Then the owner signs in and scrobbles one song online and one offline.
+- **Formal:** a Hypothesis state machine over the real delivery code (owner). It checks that accounts never mix, nothing is lost or repeated, order holds, off means off, refusals stop, and the backlog always empties.
 - Run `verify-library-sync` because a migration is added, and `security-review` before the PR.
 
 ## 7. Docs to update

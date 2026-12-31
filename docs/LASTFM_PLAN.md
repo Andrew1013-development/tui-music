@@ -20,6 +20,8 @@
 - All SQL is in `app/core/database.py`. Every write goes through `LibraryController`.
 - Schema changes go only in the new `0004_unsent_scrobbles.sql`.
 - Batches hold at most 50 plays.
+- **Never run the app from the repo root**, and never open `database.db`, `config.toml` or `tuimusic.log` there: they are the owner's real library, settings and log, and migration 0004 would be applied to them. Use `verify-tui-music` or a temp folder.
+- A library import holds the database's write lock until it ends, which can take minutes. Any code that writes, or reads, `unsent_scrobbles` must expect `sqlite3.OperationalError`.
 - Match the surrounding style: comments only for a why the code can't show.
 - End commit messages with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - Run tests with `python -m pytest <path> -q -p no:cacheprovider`. Four `st_birthtime` failures in the folders view are known on some platforms.
@@ -43,7 +45,8 @@
 | `app/core/config.py`, `requirements.txt` | `last_fm_user`, dependencies | 4 |
 | `main.py`, `app/ui/main.py`, `app/core/orchestrator.py`, `app/core/textual/messages.py` | wiring | 4, 6, 7 |
 | `app/ui/components/options.py`, `app/ui/styles/components/options.tcss` | the account row | 7 |
-| docs | | 8 |
+| `tests/formal/test_scrobble_delivery.py` | new: state machine over the real delivery code | 8 |
+| docs | | 9 |
 
 ---
 
@@ -223,7 +226,7 @@ class TestScrobbles:
 Controller: `save_scrobble` stores the row and posts nothing; `reset()` leaves no scrobbles. Migration: a version 3 file with one song migrates to 4, keeps the song, and has an empty `unsent_scrobbles`.
 
 - [ ] **Step 2:** Run the three files. Expected: the new tests fail on missing attributes.
-- [ ] **Step 3:** Implement. Columns: `id INTEGER PRIMARY KEY AUTOINCREMENT`, `username TEXT NOT NULL COLLATE NOCASE`, `artist TEXT NOT NULL`, `title TEXT NOT NULL`, `album TEXT NOT NULL DEFAULT ''`, `album_artist TEXT NOT NULL DEFAULT ''`, `track_number INTEGER`, `duration INTEGER`, `started_at INTEGER NOT NULL`. Use the connection pattern of `add_listened`. `LibraryController.reset` calls `delete_scrobbles_except("")`. Leave `_purge_database` alone.
+- [ ] **Step 3:** Implement. Columns: `id INTEGER PRIMARY KEY AUTOINCREMENT`, `username TEXT NOT NULL COLLATE NOCASE`, `artist TEXT NOT NULL`, `title TEXT NOT NULL`, `album TEXT NOT NULL DEFAULT ''`, `album_artist TEXT NOT NULL DEFAULT ''`, `track_number INTEGER`, `duration INTEGER`, `started_at INTEGER NOT NULL`. Use the connection pattern of `add_listened`. `LibraryController.reset` calls `delete_scrobbles_except("")` last. If that raises `sqlite3.Error` it is logged, not raised, because a half-finished Reset is worse: the settings are already back to defaults, and the next launch deletes every row that isn't the current user's (Task 5). Leave `_purge_database` alone.
 - [ ] **Step 4:** Run the three files and `tests/formal`. Expected: all pass.
 - [ ] **Step 5:** Commit: `Keep unsent scrobbles in the database`.
 
@@ -263,14 +266,14 @@ class LastFMUpdate(AppMessage):
 ```
 
 **Decisions**
-- The key and secret come from the environment, then from `dotenv_values(".env")` in the current folder.
+- The key and secret come from the environment, then from `dotenv_values(ENV_FILE)`. `ENV_FILE = ".env"` is a module constant, relative to the current folder, so the test guard can move it: tests run from the repo root, where the owner's real `.env` is.
 - Keychain entry: service `"TUIMusic last.fm"`, user name = the last.fm user name. Any exception from it is logged without the key and treated as in the spec.
 - State order: no API key, no user name, key refused, no session key, signed in. Until `load_session` has run, a user name counts as signed in.
-- `finish_sign_in` does the network, keychain and `delete_scrobbles_except` work on the calling thread. It then sets `cf.last_fm_user`, `cf.last_fm = True` and the session through `app.call_from_thread`, and clears a refused key.
+- `finish_sign_in` does the network, keychain and `delete_scrobbles_except` work on the calling thread. It then sets `cf.last_fm_user`, `cf.last_fm = True` and the session through `app.call_from_thread`, and clears a refused key. If `delete_scrobbles_except` fails because the database is locked, sign-in still succeeds: the sender reads only the current user's rows, and the cleanup is retried (Task 5).
 - `sign_out` sets `cf.last_fm_user = ""` and `cf.last_fm = False`, forgets the session, then cleans up the keychain entry and the user's plays off the UI thread. In this task that is a daemon thread; Task 5 moves it onto the sender.
 - `main.py` sets `pylast`, `httpx` and `httpcore` to `WARNING` next to the `urllib3` line.
 
-- [ ] **Step 1: Add the guard.** In `tests/conftest.py`, an automatic fixture deletes `LASTFM_API_KEY` and `LASTFM_API_SECRET` from the environment, replaces `app.core.online.last_fm.keyring` with an in-memory `FakeKeychain` (`get_password`, `set_password`, `delete_password`, and a `broken` flag that makes each raise), and replaces `LastFMNetwork` there with a function that raises `AssertionError("a test tried to reach last.fm")`.
+- [ ] **Step 1: Add the guard.** In `tests/conftest.py`, an automatic fixture deletes `LASTFM_API_KEY` and `LASTFM_API_SECRET` from the environment, points `app.core.online.last_fm.ENV_FILE` into `tmp_path`, replaces `app.core.online.last_fm.keyring` with an in-memory `FakeKeychain` (`get_password`, `set_password`, `delete_password`, and a `broken` flag that makes each raise), and replaces `LastFMNetwork` there with a function that raises `AssertionError("a test tried to reach last.fm")`.
 - [ ] **Step 2: Write the failing tests.** A `make_last_fm(user="", key=None, api_key=True)` factory builds a fake app with a real `Configuration` and `Database` in `tmp_path`, a real `LibraryController`, a recorded `post_message`, and `call_from_thread = lambda f, *a: f(*a)`. The test module replaces `SessionKeyGenerator` with a fake.
 
 ```python
@@ -315,6 +318,9 @@ def wake(self) -> None                        # there may be something to send
 def now_playing(self, song: Song) -> None     # UI thread; only queues
 def prepare(self, song: Song, started_at: float) -> tuple[str, Scrobble] | None
     # (user name, play) if this play should be saved now, else None
+def _step(self) -> None
+    # one pass of the thread, never waiting on the queue: handle what is queued, send the latest now playing,
+    # then send one batch if one is due. The thread is a loop around it plus the wait. Tests and Task 8 drive it without a thread.
 ```
 
 **Decisions**
@@ -324,6 +330,7 @@ def prepare(self, song: Song, started_at: float) -> tuple[str, Scrobble] | None
 - The thread remembers the session it sent with. If the account has changed by the time the answer arrives, it ignores a `SIGN_IN` or `KEY_REFUSED` verdict.
 - The batch goes through `pylast._Request(network, "track.scrobble", request_params(batch)).execute()`. It reads one `ignoredMessage` `code` per `scrobble` element, in order. A different number of answers than plays counts as an unreadable response.
 - `WSError.status` can be text or an integer, so convert it. `NetworkError` and `MalformedResponseError` mean `RETRY`. An unexpected exception is logged and also means `RETRY`, so the thread never dies.
+- After last.fm answers, the answered plays are deleted before anything else is sent. If the database is locked, only that delete is retried, about every second, and nothing is sent until it works. Sending again would repeat scrobbles on a public profile. A read or cleanup that hits the lock is also retried.
 - Posts `LastFMUpdate("last.fm needs you to sign in again. Open Settings.")` on `SIGN_IN` and `LastFMUpdate("last.fm refused the API key in .env.")` on `KEY_REFUSED`, once each time the state changes. When `load_session` changes the state it posts `LastFMUpdate()` with no notice.
 
 - [ ] **Step 1: Write the failing tests.** `FakeLastFM` replaces `pylast._Request` and `update_now_playing`. It records each request, returns scripted answers (a list of ignored codes, or an exception) and accepts everything by default. Use the polling helper, and `retry_wait=lambda n: 0.01` where a retry is expected.
@@ -342,6 +349,8 @@ def test_one_bad_play_does_not_take_the_batch                 # batch -> code 6;
 def test_when_every_single_play_is_refused_all_are_kept
 def test_switching_off_stops_retries_and_on_resumes
 def test_signing_out_during_a_request_is_final                # answer "9" arrives after sign_out: SIGNED_OUT, no notice
+def test_a_locked_database_never_sends_a_play_twice           # delete_scrobbles raises "database is locked" twice after an accepted batch: one request in all, table empty at the end
+def test_an_interrupted_cleanup_is_finished_later             # delete_scrobbles_except raises once during sign-in as another user: the first user's rows go on a later step
 def test_now_playing_sends_the_latest_only_and_never_retries
 def test_an_ineligible_song_is_not_announced
 @pytest.mark.parametrize("enabled, user, expected", [(True, "ann", True), (False, "ann", False), (True, "", False)])
@@ -429,7 +438,34 @@ Replace the two assertions that the switch is absent: in Settings keep only the 
 
 ---
 
-### Task 8: Docs and proof in the real app
+### Task 8: Formal check of delivery
+
+The owner asked for formal verification. As with `tests/formal/test_library_sync.py`, this is a Hypothesis state machine over the real code, so it also runs in `.github/workflows/formal.yml`.
+
+**Files:** Create `tests/formal/test_scrobble_delivery.py`
+
+**Interfaces — Consumes:** `LastFM` (`prepare`, `_step`, `load_session`, `begin_sign_in`, `finish_sign_in`, `sign_out`, `state`), `LibraryController`, a real `Database` and `Configuration` on temp files, and the fake network and keychain from Task 5. No thread: the machine calls `_step`, with `retry_wait=lambda n: 0`.
+
+**Actions:** count a play (unique `started_at`); switch on or off; sign in as `ann`, `Ann` or `bob`; sign out; sign out while a request is in flight; step; restart (a new `LastFM` on the same files); purge; reset; lock the database for the next write. last.fm's next answer is one of: accept all, ignore some plays (codes 1, 3, 5), each error group in the spec's answer table, a network error, a timeout after accepting.
+
+**Properties, checked against a simple model of every play:**
+1. **Accounts never mix:** last.fm never gets a play under a session of a user who didn't make it.
+2. **Nothing is lost:** a saved play is in the table until last.fm answers for it or the user deletes it (sign-out, reset, another user signing in).
+3. **Nothing repeats:** last.fm accepts a play once, unless a timeout after accepting happened to it.
+4. **Order:** each request holds the oldest waiting plays, oldest first, 50 at most.
+5. **Off means off:** no request and no save while the switch is off or nobody is signed in.
+6. **Refusals stop:** after a sign-in or key refusal there is no request until sign-in or restart.
+7. **It finishes:** at the end of every run, signed in, switched on, unlocked and with last.fm accepting, the table empties in a bounded number of steps.
+
+- [ ] **Step 1:** Write the state machine and the model.
+- [ ] **Step 2:** Add an exhaustive check: every sequence of up to 3 actions over a reduced action set, in under 60 s. Hypothesis samples; this leaves no short sequence out.
+- [ ] **Step 3:** Prove it can fail. In a scratch copy, break each property once in the real code (for example, drop the user filter, delete before the answer, skip the switch check) and confirm the check catches all seven. Record the results in the report.
+- [ ] **Step 4:** Run `tests/formal`. Expected: all pass. Report any real bug it finds instead of weakening a property.
+- [ ] **Step 5:** Commit: `Check scrobble delivery with a state machine`.
+
+---
+
+### Task 9: Docs and proof in the real app
 
 **Files:** Modify `docs/CONFIGURATION.md`, `INSTALLATION.md`, `SCHEMA.md`, `CHANGELOG.md`, `ROADMAP.md`, `CLAUDE.md`, and the local, gitignored `.claude/skills/verify-tui-music/scripts/drive.py`.
 
