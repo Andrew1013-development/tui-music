@@ -1,6 +1,6 @@
 # last.fm scrobbling: design
 
-Date: 2026-12-31 · Branch: `last-fm` · Status: **waiting for the owner's approval**
+Date: 2026-12-31 · Branch: `last-fm` · Status: **approved by the owner on 2026-12-31** · Plan: [LASTFM_PLAN.md](./LASTFM_PLAN.md)
 
 "Owner" marks a decision the owner made. "Call" marks one made while writing this spec, which the owner can overturn.
 
