@@ -2,8 +2,10 @@ database.db
 database.db.bak-v*
 config.toml
 *.log
+.env
 __pycache__/
 .pytest_cache/
+.coverage
 .claude/
 .hypothesis/
 .vscode/
