@@ -1,13 +1,15 @@
 from os import walk
 from os.path import join, dirname, basename, exists, splitext
 from pathlib import Path
-from typing import Optional, Callable, Iterator
+from typing import Optional, Callable, Iterator, Sequence
 from sqlite3 import Cursor, Connection, Row, connect, IntegrityError
 from time import time
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 import logging
 
 from .models import Song, Album, Artist, Playlist
+from .scrobble import BATCH, Scrobble
 
 logger = logging.getLogger(__name__)
 # last change: added support for playlists
@@ -454,6 +456,38 @@ class Database:
             query = "UPDATE playlists SET name = ?, description = ? WHERE id = ?"
             if conn.execute(query, (name, description, playlist_id)).rowcount == 0:
                 raise ValueError(f"no playlist with id {playlist_id}")
+    # scrobble functions: a locked database raises sqlite3.OperationalError, and the caller tries again
+    def add_scrobble(self, username: str, scrobble: Scrobble) -> int:
+        """Keep a play until last.fm answers. Returns its id, which is never used again."""
+        query = """
+            INSERT INTO unsent_scrobbles (username, artist, title, album, album_artist, track_number, duration, started_at)
+            VALUES (:username, :artist, :title, :album, :album_artist, :track_number, :duration, :started_at)
+        """
+        with closing(self._get_connection()) as conn, conn:
+            return conn.execute(query, {"username": username, **asdict(scrobble)}).lastrowid
+    def get_scrobbles(self, username: str, limit: int = BATCH) -> list[tuple[int, Scrobble]]:
+        """The user's unsent plays with their ids, oldest first. The case of the name doesn't matter."""
+        query = "SELECT * FROM unsent_scrobbles WHERE username = ? ORDER BY started_at, id LIMIT ?"
+        with closing(self._get_connection()) as conn:
+            return [
+                (row["id"], Scrobble(
+                    artist=row["artist"],
+                    title=row["title"],
+                    started_at=row["started_at"],
+                    album=row["album"],
+                    album_artist=row["album_artist"],
+                    track_number=row["track_number"],
+                    duration=row["duration"]
+                ))
+                for row in conn.execute(query, (username, limit))
+            ]
+    def delete_scrobbles(self, ids: Sequence[int]) -> None:
+        with closing(self._get_connection()) as conn, conn:
+            conn.executemany("DELETE FROM unsent_scrobbles WHERE id = ?", [(scrobble_id,) for scrobble_id in ids])
+    def delete_scrobbles_except(self, username: str) -> None:
+        """Delete every other user's unsent plays. "" deletes all."""
+        with closing(self._get_connection()) as conn, conn:
+            conn.execute("DELETE FROM unsent_scrobbles WHERE username != ?", (username,))
     # statistics functions
     @property
     def plays(self) -> int:

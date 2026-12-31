@@ -1,10 +1,12 @@
 import logging
+import sqlite3
 from time import time
-from typing import Callable
+from typing import Callable, Sequence
 
 from textual.app import App
 
 from .models import Playlist
+from .scrobble import Scrobble
 from .textual.messages import DatabaseUpdate
 
 logger = logging.getLogger(__name__)
@@ -15,7 +17,7 @@ class LibraryController:
     A failed write raises and posts nothing.
 
     Safe on any thread: every Database call opens its own connection, and App.post_message is thread-safe.
-    The counters, import, update, purge and reset block, so call them from a thread worker when the UI must stay responsive.
+    The counters, scrobble writes, import, update, purge and reset block, so call them from a thread worker when the UI must stay responsive.
     """
     app: App
 
@@ -41,6 +43,20 @@ class LibraryController:
         :raises ValueError: no song has this id
         """
         return self.app.db.add_listened(song_id, seconds)
+    # unsent scrobbles: these post no refresh, because no table shows them
+    def save_scrobble(self, username: str, scrobble: Scrobble) -> int:
+        """:raises sqlite3.OperationalError: the database is locked, as it is for a whole import; nothing was saved"""
+        return self.app.db.add_scrobble(username, scrobble)
+    def delete_scrobbles(self, ids: Sequence[int]) -> None:
+        """:raises sqlite3.OperationalError: the database is locked; nothing was deleted"""
+        self.app.db.delete_scrobbles(ids)
+    def delete_scrobbles_except(self, username: str) -> None:
+        """
+        Delete every other user's unsent plays. "" deletes all.
+
+        :raises sqlite3.OperationalError: the database is locked; nothing was deleted
+        """
+        self.app.db.delete_scrobbles_except(username)
     # playlists
     def create_playlist(self, name: str, description: str) -> int:
         """:raises DuplicatePlaylistError: another playlist has this name"""
@@ -77,6 +93,10 @@ class LibraryController:
         self.app.db.purge_library(lambda: None)
         self._refresh("all")
     def reset(self) -> None:
-        """Restore the default config, which starts first setup on the next launch, and purge the library."""
+        """Restore the default config, which starts first setup on the next launch, purge the library and delete the unsent scrobbles."""
         self.app.cf.reset_config()
         self.purge_library()
+        try:
+            self.delete_scrobbles_except("")
+        except sqlite3.Error as e: # half a Reset is worse: the settings are already gone, and the next launch deletes these rows
+            logger.error(f"Reset kept the unsent scrobbles: {e}")

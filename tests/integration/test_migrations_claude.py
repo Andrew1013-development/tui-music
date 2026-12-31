@@ -206,3 +206,22 @@ def test_listening_time_starts_at_zero_and_keeps_the_counts(tmp_path):
     assert sql(path, "SELECT id, plays, listened FROM songs") == [(5, 3, 0.0)]
     assert (tmp_path / "database.db.bak-v2").exists()
     assert db.add_listened(5, 12.5) == 12.5
+
+
+def test_version_3_file_keeps_its_songs_and_gains_an_empty_scrobble_table(tmp_path, sample_song):
+    scripts = tmp_path / "migrations"
+    scripts.mkdir()
+    for name in ("0001_baseline.sql", "0002_album_identity.sql", "0003_listening_time.sql"):
+        shutil.copy(MIGRATIONS / name, scripts)
+    path = tmp_path / "database.db"
+    Database(str(path), scripts).add_song(sample_song)
+    assert sql(path, "PRAGMA user_version") == [(3,)]
+    before = sql(path, "SELECT * FROM songs")
+
+    db = Database(str(path))
+
+    assert sql(path, "PRAGMA user_version") == [(LATEST,)]
+    assert sql(path, "SELECT * FROM songs") == before
+    assert [s.title for s in db.get_all_songs()] == [sample_song.title]
+    assert sql(path, "SELECT * FROM unsent_scrobbles") == []
+    assert (tmp_path / "database.db.bak-v3").exists()

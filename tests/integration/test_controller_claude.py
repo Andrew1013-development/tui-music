@@ -1,11 +1,13 @@
+import sqlite3
 from types import SimpleNamespace
-from unittest.mock import create_autospec
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
 from app.core.config import Configuration
 from app.core.controller import LibraryController
 from app.core.database import DuplicatePlaylistError
+from app.core.scrobble import Scrobble
 from app.core.textual.messages import DatabaseUpdate
 
 
@@ -48,6 +50,20 @@ class TestCounters:
         assert controller.record_listening(song_id, 30.0) == 30.0
         assert db.listened == 30.0
         assert refreshes(controller) == []  # no table shows it; Statistics reads it when shown
+
+
+class TestScrobbles:
+    def test_saving_and_deleting_post_nothing(self, controller, db):
+        first, second = Scrobble("A", "T", 1), Scrobble("A", "T", 2)
+        sent = controller.save_scrobble("ann", first)
+        kept = controller.save_scrobble("ann", second)
+        assert db.get_scrobbles("ann") == [(sent, first), (kept, second)]
+        controller.delete_scrobbles([sent])
+        assert db.get_scrobbles("ann") == [(kept, second)]
+        controller.save_scrobble("bob", first)
+        controller.delete_scrobbles_except("ann")
+        assert (len(db.get_scrobbles("ann")), db.get_scrobbles("bob")) == (1, [])
+        assert controller.posted == []  # no table shows unsent plays
 
 
 class TestPlaylists:
@@ -121,3 +137,17 @@ class TestLibrary:
         controller.app.cf.reset_config.assert_called_once_with()
         assert db.library_count == 0
         assert refreshes(controller) == [("all", None)]
+    def test_purge_keeps_unsent_scrobbles_and_reset_deletes_them(self, controller, db):
+        controller.save_scrobble("ann", Scrobble("A", "T", 1))
+        controller.purge_library()
+        assert len(db.get_scrobbles("ann")) == 1
+        controller.reset()
+        assert db.get_scrobbles("ann") == []
+    def test_reset_finishes_when_the_scrobbles_cannot_be_deleted(self, controller, db, sample_song, monkeypatch, caplog):
+        add_song(db, sample_song)
+        monkeypatch.setattr(db, "delete_scrobbles_except", Mock(side_effect=sqlite3.OperationalError("database is locked")))
+        controller.reset()
+        controller.app.cf.reset_config.assert_called_once_with()
+        assert db.library_count == 0
+        assert refreshes(controller) == [("all", None)]
+        assert "database is locked" in caplog.text

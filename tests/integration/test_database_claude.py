@@ -1,11 +1,15 @@
 import asyncio
 import dataclasses
+import sqlite3
+from contextlib import closing
+from functools import partial
 from time import time
 
 import pytest
 
 from app.core.database import Database, DuplicatePlaylistError
 from app.core.models import Song, Album, Playlist
+from app.core.scrobble import Scrobble
 
 
 def make_song(tmp_path, filename="song.mp3", **overrides):
@@ -371,3 +375,63 @@ class TestLibrary:
         assert db.completions == 0
         assert db.library_count == 0
         assert db.library_duration == 0.0
+
+
+class TestScrobbles:
+    def test_come_back_whole_and_oldest_first(self, db):
+        new, old = Scrobble("B", "Trễ giờ cơm", 20, "Al", "AA", 2, 90), Scrobble("黒", "黒い涙", 10)
+        db.add_scrobble("ann", new)
+        db.add_scrobble("ann", old)
+        assert [s for _, s in db.get_scrobbles("ann")] == [old, new]
+    def test_limit(self, db):
+        for t in range(60):
+            db.add_scrobble("ann", Scrobble("A", "T", t))
+        assert [s.started_at for _, s in db.get_scrobbles("ann")] == list(range(50))
+    def test_plays_with_one_start_time_keep_the_order_they_were_saved_in(self, db):
+        ids = [db.add_scrobble("ann", Scrobble("A", title, 10)) for title in "zyxabc"]
+        assert [i for i, _ in db.get_scrobbles("ann", limit=4)] == ids[:4]
+    def test_users_never_mix_and_case_does_not_matter(self, db):
+        db.add_scrobble("Ann", Scrobble("A", "T", 1))
+        db.add_scrobble("bob", Scrobble("A", "T", 2))
+        assert [s.started_at for _, s in db.get_scrobbles("ann")] == [1]
+        db.delete_scrobbles_except("ANN")
+        assert len(db.get_scrobbles("Ann")) == 1 and db.get_scrobbles("bob") == []
+    def test_deleting_all_but_no_one_deletes_all(self, db):
+        db.add_scrobble("ann", Scrobble("A", "T", 1))
+        db.add_scrobble("bob", Scrobble("A", "T", 2))
+        db.delete_scrobbles_except("")
+        assert db.get_scrobbles("ann") == db.get_scrobbles("bob") == []
+    def test_delete_by_id(self, db):
+        first = db.add_scrobble("ann", Scrobble("A", "T", 1))
+        second = db.add_scrobble("ann", Scrobble("A", "T", 1))  # the same play twice is two rows
+        db.delete_scrobbles([first])
+        assert db.get_scrobbles("ann") == [(second, Scrobble("A", "T", 1))]
+        db.delete_scrobbles([])
+        assert len(db.get_scrobbles("ann")) == 1
+    def test_purge_keeps_them(self, db):
+        db.add_scrobble("ann", Scrobble("A", "T", 1))
+        db._purge_database()
+        assert [s for _, s in db.get_scrobbles("ann")] == [Scrobble("A", "T", 1)]
+    def test_an_id_is_never_used_again(self, db):
+        """A delete that comes late, after the table was emptied, must not hit a newer play."""
+        sent = db.add_scrobble("ann", Scrobble("A", "T", 1))
+        db.delete_scrobbles_except("")
+        db._purge_database()
+        db.add_scrobble("ann", Scrobble("A", "T", 2))
+        db.delete_scrobbles([sent])
+        assert [s.started_at for _, s in db.get_scrobbles("ann")] == [2]
+    def test_a_locked_database_raises_and_changes_nothing(self, db, monkeypatch):
+        """An import holds the lock for minutes, so callers must see the failure to try again."""
+        monkeypatch.setattr("app.core.database.connect", partial(sqlite3.connect, timeout=0))
+        kept = db.add_scrobble("ann", Scrobble("A", "T", 1))
+        with closing(sqlite3.connect(db.db_path)) as importing:
+            importing.execute("BEGIN EXCLUSIVE")
+            for access in (
+                lambda: db.add_scrobble("ann", Scrobble("A", "T", 2)),
+                lambda: db.get_scrobbles("ann"),
+                lambda: db.delete_scrobbles([kept]),
+                lambda: db.delete_scrobbles_except("bob"),
+            ):
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    access()
+        assert db.get_scrobbles("ann") == [(kept, Scrobble("A", "T", 1))]
