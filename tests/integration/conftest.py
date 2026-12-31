@@ -86,7 +86,9 @@ def fake_library():
 def fake_ap():
     """AudioPlayback's __init__ opens a real system audio device; never
     instantiate the real class in tests."""
-    return create_autospec(AudioPlayback, instance=True, spec_set=True)
+    ap = create_autospec(AudioPlayback, instance=True, spec_set=True)
+    ap.current_time = 0.0  # play_song and the seeks hand it to the tracker
+    return ap
 
 
 @pytest.fixture
@@ -131,6 +133,8 @@ class HarnessScreen(Screen):
     def on_mount(self):
         self.ui_timer = FakeTimer()
         self.tracker = PlayTracker()
+    def track_playback(self):
+        """MainScreen reads the player here and counts what it finds; a harness counts nothing."""
     def settle(self, thaw: bool = True):
         """MainScreen freezes the library out of the garbage collector's walk here; a harness has nothing to freeze."""
 

@@ -27,7 +27,7 @@ class PlayTracker:
     """Decides when a song counts as played or completed (the last.fm rule).
 
     Call start() once the song is playing, then tick() a few times per second.
-    Each pass through the song starts on its first tick with playing=True, and can count one play and one completion.
+    Each pass through the song returns Started on its first tick with playing=True, and can count one play and one completion.
     Listening time is reported in Listened events: every SAVE_EVERY seconds, when a pass ends, and from flush()."""
     _song_id: int | None = None
     _unsaved: float = 0.0
@@ -40,11 +40,12 @@ class PlayTracker:
         self._last_tick: float | None = None # None unless the song was playing at the last tick
         self._unsaved = 0.0
         self._new_pass()
-    def _new_pass(self) -> None:
+    def _new_pass(self, started: float | None = None) -> None:
         self._listened = 0.0
         self._counted = False
         self._position = 0.0
-        self._started: float | None = None # None until the pass plays
+        self._started = started # None until the pass plays
+        self._announced = False
     def stop(self) -> None:
         """Forget the song without completing it. Unsaved listening time is dropped: call flush() first to keep it."""
         self._song_id = None
@@ -68,8 +69,10 @@ class PlayTracker:
             return []
         song_id = self._song_id
         events = []
-        if playing and self._started is None:
-            self._started = now
+        if playing and not self._announced:
+            self._announced = True
+            if self._started is None:
+                self._started = now
             events.append(Started(song_id))
         # wall-clock time, not position, so seeking adds nothing
         if playing and self._last_tick is not None:
@@ -86,7 +89,7 @@ class PlayTracker:
             events += self.flush()
         if finished:
             events.append(Completed(song_id))
-            self._new_pass()
+            self._new_pass(now) # after a loop the next pass is already playing, or was before a pause
         self._position = position
         if not active:
             self.stop()

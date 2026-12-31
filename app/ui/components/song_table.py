@@ -33,7 +33,7 @@ class SongPlayer:
         try:
             self.app.ap.play(song.filepath, position, paused)
             self.screen.tracker.start(song.id, song.duration)
-            self.screen.tracker.seeked(position) # not a loop back to the start
+            self.screen.tracker.seeked(self.app.ap.current_time) # not position: the player rounds it down to a frame, which would look like a loop
             self.screen.now_playing = song
         except (MiniaudioError, FileNotFoundError): # FileNotFoundError: moved or deleted since the last import
             self.screen.tracker.stop() # the previous song was unloaded, which isn't a completion

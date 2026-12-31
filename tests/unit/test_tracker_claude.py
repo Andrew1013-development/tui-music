@@ -11,7 +11,8 @@ class Player:
     def __init__(self, duration, known=True, loop=False):
         self.duration, self.loop = duration, loop
         self.now, self.position, self.playing, self.active = 100.0, 0.0, True, True
-        self.passes, self.listened, self.toggles = 1, 0.0, 0
+        self.passes = [self.now]  # when each pass began
+        self.listened, self.toggles = 0.0, 0
         self.events = []  # plays and completions
         self.saved = []  # Listened events, kept apart so the counting tests stay exact
         self.starts = []  # (now, Started), kept apart too
@@ -41,7 +42,7 @@ class Player:
                 if self.position >= self.duration:
                     if self.loop:
                         self.position -= self.duration
-                        self.passes += 1
+                        self.passes.append(self.now)
                     else:
                         self.position, self.playing, self.active = 0.0, False, False
             self.tick()
@@ -140,13 +141,28 @@ def test_pausing_and_seeking_back_do_not_start_a_pass():
     player.seek(-15)
     player.run(5)
     assert len(player.starts) == 1
+    player.run(100)
+    assert player.play_starts() == [100.0]  # not when it resumed
 
 
 def test_each_loop_pass_starts_and_counts_with_its_own_time():
     player = Player(40, loop=True)
     player.run(75)
     assert len(player.starts) == 2
-    assert player.play_starts() == [at for at, _ in player.starts]
+    assert player.play_starts() == [100.0, 140.0]
+
+
+@pytest.mark.parametrize("playing", [True, False])  # False: paused before any tick saw the new pass play
+def test_a_loop_pass_paused_as_it_begins_keeps_its_time(playing):
+    tracker = PlayTracker()
+    tracker.start(1, 40.0)
+    tracker.tick(0.0, 0.0, True, True)
+    tracker.tick(39.9, 39.9, True, True)
+    assert DONE in tracker.tick(40.1, 0.1, playing, True)
+    assert tracker.tick(40.35, 0.2, False, True) == []
+    assert tracker.tick(3600.0, 0.2, True, True) == [Started(1)]
+    play, = tracker.tick(3620.0, 20.2, True, True)
+    assert (play, play.started) == (PLAY, 40.1)
 
 
 def test_a_song_restored_paused_starts_when_it_first_plays():
@@ -255,11 +271,11 @@ def test_counts_never_exceed_passes_or_come_early(duration, known, loop, actions
     # each resume and each end can miss one tick of listening, never add to it
     assert player.listened - 0.25 * (player.toggles + 1) - 1e-9 <= saved <= player.listened + 1e-9
     plays, completions = player.events.count(PLAY), player.events.count(DONE)
-    assert plays <= player.passes
-    assert completions == player.passes - 1 + (not player.active)
-    assert completions <= len(player.starts) <= player.passes  # a loop pass starts on the tick after the last one ended
+    assert plays <= len(player.passes)
+    assert completions == len(player.passes) - 1 + (not player.active)
+    assert completions <= len(player.starts) <= len(player.passes)  # a loop pass starts on the tick after the last one ended
     starts = player.play_starts()
-    assert len(set(starts)) == len(starts) and set(starts) <= {at for at, _ in player.starts}
+    assert len(set(starts)) == len(starts) and set(starts) <= set(player.passes)
     if not known or duration > 30:
         threshold = min(duration / 2, 240) if known else 30
         assert plays * threshold <= player.listened

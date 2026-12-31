@@ -75,14 +75,14 @@ class SongsView(SongList):
         by_id = {song.id: song for song in self.songs}
         return [by_id[song.id] for song in super().listed_songs() if song.id in by_id] # a refresh's search may not have shown yet
     def action_rewind(self):
-        self.screen.ui_timer.pause()
-        self.app.ap.seek(-self.app.cf.playback_interval)
-        self.screen.tracker.seeked(self.app.ap.current_time)
-        self.app.rp.seek(self.app.ap.current_time)
-        self.screen.ui_timer.resume()
+        self.seek(-self.app.cf.playback_interval)
     def action_fast_forward(self):
+        self.seek(self.app.cf.playback_interval)
+    def seek(self, delta: int):
+        if self.app.ap.active: # if the song just ended, this would start the next one, and the seek would move that
+            self.screen.track_playback() # a loop since the last tick would pass for part of the seek
         self.screen.ui_timer.pause()
-        self.app.ap.seek(self.app.cf.playback_interval)
+        self.app.ap.seek(delta)
         self.screen.tracker.seeked(self.app.ap.current_time)
         self.app.rp.seek(self.app.ap.current_time)
         self.screen.ui_timer.resume()

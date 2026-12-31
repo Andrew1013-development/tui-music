@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 import importlib
 import logging
+import math
 import random
 import time
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from app.core.helpers import format_time
 from app.core.models import Playlist
 from app.core.shuffle import NEVER_REPEAT, TRUE_RANDOM, Shuffler
 from app.core.textual.messages import AppExit, AppRestart, AppStart, DatabaseUpdate
-from app.core.tracker import PlayCounted
+from app.core.tracker import Completed, Listened, PlayCounted
 from app.ui.first_setup import FirstSetupScreen
 from app.ui.main import MainScreen
 from app.ui.modals import ResetModal
@@ -601,8 +602,12 @@ def fake_player():
     ap = SimpleNamespace(current_time=0.0, playing=False, active=False, plays=[], set_volume=lambda v: None, toggle_loop=lambda enabled: None)
     def play(path, position=0.0, paused=False):
         ap.plays.append((path, position, paused))
-        ap.current_time, ap.playing, ap.active = position, not paused, True
-    ap.play = play
+        # rounded down to a whole frame, as just_playback seeks
+        ap.current_time, ap.playing, ap.active = math.floor(position * 44100) / 44100, not paused, True
+    def seek(delta):
+        if ap.active:
+            ap.current_time = max(ap.current_time + delta, 0.0)
+    ap.play, ap.seek = play, seek
     return ap
 
 
@@ -674,6 +679,87 @@ async def test_a_restored_song_counts_no_play_by_itself(make_real_app, sample_so
         app.ap.playing = app.ap.active = False
         await tick(645, 0.0)
         assert (app.db.get_song(song_id).plays, app.db.listened) == (0, 40.0)
+
+
+async def test_a_restored_position_the_player_rounds_down_is_not_a_loop(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(sample_song)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        main.count_event = MagicMock()
+        main.query_one("#songs_view").play_song(app.db.get_song(song_id), 14955 / 44100, paused=True)  # comes back as frame 14954
+        main.track_playback()
+        main.count_event.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["action_rewind", "action_fast_forward"])
+async def test_a_seek_just_after_a_loop_does_not_hide_the_new_pass(make_real_app, sample_song, monkeypatch, action):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("app.ui.main.monotonic", lambda: clock.now)
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    song_id = app.db.add_song(dataclasses.replace(sample_song, duration=100.0))
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main, table = app.screen, app.screen.query_one("#songs_view")
+        table.action_select_cursor()
+        await pilot.pause()
+        main.count_event = MagicMock()
+
+        def play_on(seconds):
+            clock.now, app.ap.current_time = clock.now + seconds, app.ap.current_time + seconds
+            main.track_playback()
+        play_on(0)
+        play_on(99)
+        clock.now, app.ap.current_time = 100.1, 0.1  # looped, and no tick has seen it
+        getattr(table, action)()
+        play_on(60)
+        counted = [c.args[0] for c in main.count_event.call_args_list if not isinstance(c.args[0], Listened)]
+        assert counted == [PlayCounted(song_id, 0.0), Completed(song_id), PlayCounted(song_id, 0.0)]
+
+
+@pytest.mark.parametrize("action", ["action_rewind", "action_fast_forward"])
+async def test_a_seek_just_after_a_song_ends_leaves_the_next_one_at_its_start(make_real_app, sample_song, monkeypatch, action):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        table = app.screen.query_one("#songs_view")
+        table.move_cursor(row=0)
+        table.action_select_cursor()
+        await pilot.pause()
+
+        app.ap.playing, app.ap.active, app.ap.current_time = False, False, 0.0  # A ended, and no tick has seen it
+        getattr(table, action)()
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3"]
+        await end_song(app, pilot)  # the next tick
+        assert [path for path, _, _ in app.ap.plays] == ["/A.mp3", "/B.mp3"]
+        assert app.ap.current_time == 0.0
+        assert app.db.get_song(ids["A"]).completions == 1
+
+
+async def test_a_song_that_starts_and_ends_in_one_tick_still_counts_and_moves_on(make_real_app, sample_song, monkeypatch):
+    monkeypatch.setattr("app.ui.pages.songs.LRC.get_lyrics", lambda *args: "")
+    app = make_real_app(first_start=False)
+    app.ap = fake_player()
+    ids = add_songs(app, sample_song, ["A", "B"])
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for_screen(app, pilot, MainScreen)
+        main = app.screen
+        main.query_one("#songs_view").move_cursor(row=0)
+        main.count_event = MagicMock()
+        main.tracker.start(ids["A"], 5.0)
+        app.ap.playing, app.ap.active = True, False  # it ended while the tick was reading the player
+        main.track_playback()
+        assert [c.args[0] for c in main.count_event.call_args_list] == [PlayCounted(ids["A"], 0.0), Completed(ids["A"])]
+        await pilot.pause()
+        assert [path for path, _, _ in app.ap.plays] == ["/B.mp3"]
 
 
 async def test_with_remember_off_launch_starts_fresh_and_quit_forgets(make_real_app, sample_song):
