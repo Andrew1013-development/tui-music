@@ -23,7 +23,7 @@ from app.core.helpers import freeze_long_lived
 from app.core.models import Song
 from app.core.shuffle import Shuffler
 from app.core.textual.messages import AppExit
-from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker
+from app.core.tracker import Completed, Listened, PlayCounted, PlayTracker, Started
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +203,8 @@ class MainScreen(Screen):
         ended = False
         # current_time first: it drops to 0 when a song ends, and must not be mistaken for a loop
         for event in self.tracker.tick(position=ap.current_time, playing=ap.playing, active=ap.active, now=monotonic()):
+            if isinstance(event, Started): # nothing to save
+                continue
             if isinstance(event, Completed): # Discord's progress bar runs on timestamps, so move it when the pass ends
                 if ap.active:
                     self.app.rp.seek(ap.current_time) # looped back to the start

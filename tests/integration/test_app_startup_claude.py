@@ -474,7 +474,9 @@ async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_
         app.ap.playing = app.ap.active = True
         table.action_select_cursor()
         await pilot.pause()
+        main.count_event = MagicMock(wraps=main.count_event)
         assert await tick(0, 0) == (0, 0)
+        main.count_event.assert_not_called()  # a pass starting has nothing to save
         assert await tick(49, 49) == (0, 0)
         assert await tick(50, 50) == (1, 0)
         assert await tick(100, 0, playing=False, active=False) == (1, 1)
@@ -483,7 +485,7 @@ async def test_playing_counts_at_the_threshold_and_updates_the_visible_row(make_
         # a song removed while it plays must not crash the app
         main.tracker.start(song_id, 100.0)
         app.db.delete_song("id", song_id)
-        main.count_event(PlayCounted(song_id))
+        main.count_event(PlayCounted(song_id, 0.0))
         await counting_done()
         assert app.is_running
 

@@ -1,12 +1,17 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 SHORT_TRACK = 30.0 # seconds; tracks this short count a play only when they finish
 MAX_THRESHOLD = 240.0
 SAVE_EVERY = 30.0 # seconds of listening; at most this much is lost if the app closes mid-song
 
 @dataclass(frozen=True)
+class Started:
+    song_id: int
+
+@dataclass(frozen=True)
 class PlayCounted:
     song_id: int
+    started: float = field(compare=False) # monotonic: when this pass first played
 
 @dataclass(frozen=True)
 class Completed:
@@ -22,7 +27,7 @@ class PlayTracker:
     """Decides when a song counts as played or completed (the last.fm rule).
 
     Call start() once the song is playing, then tick() a few times per second.
-    Each pass through the song can count one play and one completion.
+    Each pass through the song starts on its first tick with playing=True, and can count one play and one completion.
     Listening time is reported in Listened events: every SAVE_EVERY seconds, when a pass ends, and from flush()."""
     _song_id: int | None = None
     _unsaved: float = 0.0
@@ -39,6 +44,7 @@ class PlayTracker:
         self._listened = 0.0
         self._counted = False
         self._position = 0.0
+        self._started: float | None = None # None until the pass plays
     def stop(self) -> None:
         """Forget the song without completing it. Unsaved listening time is dropped: call flush() first to keep it."""
         self._song_id = None
@@ -53,7 +59,7 @@ class PlayTracker:
     def seeked(self, position: float) -> None:
         """Call right after a seek, so a jump back isn't taken for a loop."""
         self._position = position
-    def tick(self, now: float, position: float, playing: bool, active: bool) -> list[PlayCounted | Completed]:
+    def tick(self, now: float, position: float, playing: bool, active: bool) -> list[Started | PlayCounted | Completed | Listened]:
         """
         :param now: a monotonic clock, in seconds
         :param active: True while playing or paused, False once the song has ended
@@ -62,6 +68,9 @@ class PlayTracker:
             return []
         song_id = self._song_id
         events = []
+        if playing and self._started is None:
+            self._started = now
+            events.append(Started(song_id))
         # wall-clock time, not position, so seeking adds nothing
         if playing and self._last_tick is not None:
             self._listened += now - self._last_tick
@@ -71,7 +80,8 @@ class PlayTracker:
         finished = looped or not active
         if not self._counted and (finished if self._short else self._listened >= self._threshold):
             self._counted = True
-            events.append(PlayCounted(song_id))
+            # a very short song can end before any tick sees it playing
+            events.append(PlayCounted(song_id, now if self._started is None else self._started))
         if finished or self._unsaved >= SAVE_EVERY:
             events += self.flush()
         if finished:
