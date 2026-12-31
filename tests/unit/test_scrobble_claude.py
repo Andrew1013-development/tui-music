@@ -1,4 +1,5 @@
 import dataclasses
+from os.path import join
 
 import pytest
 
@@ -7,7 +8,8 @@ from app.core.scrobble import Scrobble, Verdict, eligible, keep_ignored, request
 
 SONG = Song(
     title="Karma Police", artist="Radiohead", album="OK Computer", album_artist="Radiohead", track_number=6,
-    plays=0, completions=0, duration=261.7, filepath="/music/06 karma.mp3",
+    plays=0, completions=0, duration=261.7,
+    filepath=join("music", "06 karma.mp3"),  # with the platform's separator, as Song.from_file builds it
 )
 
 
@@ -53,6 +55,10 @@ def test_track_number(raw, sent):
     (" Tyler , The Creator", "Tyler", ""),  # import strips its guess, but not the artist
     ("Tyler, The Creator", "The Creator", "The Creator"),
     ("Thom Yorke", "Various Artists", "Various Artists"),
+    # near matches are real tags: only a comma ends the importer's guess
+    ("Eminem feat. Rihanna", "Eminem", "Eminem"),
+    ("Radiohead & X", "Radiohead", "Radiohead"),
+    ("radiohead", "Radiohead", "Radiohead"),
     ("Radiohead", None, ""),
     ("Radiohead", "  ", ""),
 ])
